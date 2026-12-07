@@ -823,6 +823,70 @@ mod survey {
         }
     }
 
+    /// M15's criterion 7: every landform in every legal world size whose
+    /// climates allow it. Each named landform of the readout must turn up
+    /// somewhere on a sample grid of each world from the default size up,
+    /// and every family below it; the glacial cuts (troughs,
+    /// cirques) are the erosion stage's and are counted by their own tests.
+    /// Release, ignored: it builds each world's drainage network.
+    #[test]
+    #[ignore]
+    fn every_landform_in_every_world() {
+        const NAMES: [&str; 11] = [
+            "transverse dunes",
+            "linear dunes",
+            "star dunes",
+            "barchans",
+            "mesa top",
+            "talus slope",
+            "end moraine",
+            "drumlins",
+            "inselberg",
+            "tor",
+            "dissected hills",
+        ];
+        const GRID: i64 = 400;
+        // Every kind of every landform from this size (the default) up.
+        const WHOLE_FROM: i64 = 204_800;
+        let mut report = Vec::new();
+        for size in [32_768, 65_536, 204_800, 524_288] {
+            let shape = WorldShape::new(size, size).unwrap();
+            for seed in 0..2u64 {
+                let g = Generator::new(seed.wrapping_mul(0x0051_7CC1_B727) ^ 0x000B_103E, shape);
+                let step = size / GRID;
+                let mut hits = [0u32; NAMES.len()];
+                for i in 0..GRID {
+                    for k in 0..GRID {
+                        if let Some(name) = g.landform(i * step + step / 2, k * step + step / 2)
+                            && let Some(n) = NAMES.iter().position(|m| *m == name)
+                        {
+                            hits[n] += 1;
+                        }
+                    }
+                }
+                // Below the default size a desert is too small for a whole
+                // dune sea (the 32 km world has barchans at its deserts'
+                // edges and no erg, 2026-12-07): there, any one kind of
+                // dune stands for the family.
+                let dunes = hits[..4].iter().sum::<u32>();
+                let missing: Vec<&str> = NAMES
+                    .iter()
+                    .zip(hits)
+                    .enumerate()
+                    .filter(|(i, (_, h))| *h == 0 && (size >= WHOLE_FROM || *i >= 4 || dunes == 0))
+                    .map(|(_, (n, _))| *n)
+                    .collect();
+                eprintln!(
+                    "size {size}, seed {:#x}: {hits:?} missing {missing:?}",
+                    g.seed()
+                );
+                report.push((size, g.seed(), missing));
+            }
+        }
+        let failed: Vec<_> = report.iter().filter(|r| !r.2.is_empty()).collect();
+        assert!(failed.is_empty(), "{failed:?}");
+    }
+
     #[test]
     #[ignore]
     fn biome_survey() {

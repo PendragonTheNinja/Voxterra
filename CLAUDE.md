@@ -309,39 +309,27 @@ The owner's ideas for all of them, and a proposed order, are recorded in
 
 ## Current status
 
-- **Active milestone:** 15 — Landforms by Climate
-  (`docs/milestones/15-landforms-by-climate.md`): **spec approved
-  2026-11-03** — all five families; glacial landforms wherever last-ice-age
-  ice lay; real cliffs, not all walkable (traversal is later gameplay);
-  dunes 6–30 high, 100–250 apart; dry lands first. Catalogue
-  `docs/landforms.md`, approved. **Tasks 1–4 are built** (dune seas;
-  benches, mesas and canyons; U-troughs, cirques, moraines and drumlins;
-  inselbergs, tors and dissected hills — `vox_worldgen::landform`,
-  ADR-0026), in a session whose branch sat unmerged until **2026-11-14,
-  when it was merged onto milestone 16's tectonic terrain as
-  `GENERATOR_VERSION` 18** (the spec's *Merged onto the tectonic terrain*
-  note; ADR-0023, the parallel task 1, is superseded), then re-checked
-  there: moraines, drumlins and cirques fixed as **version 19**
-  (2026-11-14; closed basins now ~19–24%, canyons none — the spec's
-  *Re-checked* note). **Task 5 is built (2026-11-15): closed basins
-  (19.3%), valleys for large rivers (~30 deep; inner valleys, version
-  20) and small streams that follow the ground (bent paths and gullies,
-  `GENERATOR_VERSION` 21).** The owner will test the milestone as a
-  whole at its end (2026-11-15). **Task 6 (2026-11-15, `GENERATOR_VERSION`
-  22–23): canyons cut by washes on caprock (modest; a plateau's deep
-  canyons carried), cliffs of bare rock near and far, dry-land cliffs
-  banded to the floor (23, after the owner's first look), mesas and
-  buttes with Monument Valley's profile and benches with sloped risers
-  (24); cliff-aware LOD skirts closing the slits in distant mesa walls,
-  inselbergs as lobed, grooved massifs (25).** Left: the owner's
-  `--bench` and walk of version 22, then the retrospective. Dune
-  seas, mesas and canyons, glacial valleys and fjords, inselbergs, dissected
-  humid hills, as height layers weighted by a stage-1 process map, applied
-  before the drainage network so water still fits the ground (M14's lesson).
-  Takes over M14's carried items: closed basins ~29% (Earth ~18%), shallow
-  valleys for large rivers. No low-end machine exists yet —
-  M12's spec says how to judge low-end performance by proxy.
-- **Last completed milestone:** 14 — Rivers, Lakes & Valleys (2026-11-03);
+- **Active milestone:** 16 — Tectonics & Bedrock
+  (`docs/milestones/16-tectonics-and-bedrock.md`; design `docs/geology.md`).
+  Tasks 1–2 (the framework, terrain placed by it) and 2b (polish) are
+  built. **Next (owner, 2026-12-07): translucent ice (task 2c — ADR
+  first: a partial-light rule, ice drawn translucent near and far, the
+  LOD keeping the seabed under sea ice), then tasks 3–6** (provinces and
+  ages, strata in the chunks, the surface over real rock, the walk).
+  No low-end machine exists yet — M12's spec says how to judge low-end
+  performance by proxy.
+- **Last completed milestone:** 15 — Landforms by Climate (2026-12-07);
+  retrospective at the end of `docs/milestones/15-landforms-by-climate.md`,
+  catalogue `docs/landforms.md`, gallery `docs/gallery/m15/`, ADR-0026
+  accepted, generator version 25, close bench
+  `docs/bench/bench-1796686197.md`. Dune seas, mesas, buttes and benches,
+  canyons, U-troughs, fjords, cirques, moraines and drumlins, inselbergs
+  and tors, dissected hills; inner valleys for rivers (closed basins
+  19.3%); small streams bent to the ground; bare rock on cliffs; LOD
+  skirts to a cliff's foot. Closed after the owner's flight of version 22
+  and its fixes (23–25). Carried: translucent ice, rare plateau canyons,
+  streams across slopes, ocean streaming per chunk +19%.
+- Milestone 14 — Rivers, Lakes & Valleys (2026-11-03);
   retrospective at the end of `docs/milestones/14-rivers-lakes-and-valleys.md`,
   gallery `docs/gallery/m14/`, ADRs 0019 (drainage and erosion) and 0020
   (water above sea level) accepted. Stage-1 drainage with closed basins by
@@ -400,8 +388,8 @@ The owner's ideas for all of them, and a proposed order, are recorded in
   the LOD's slopes as bright as full resolution's, water darkening with
   depth. Small streams that follow the ground went to M15 (task 5);
   coastal landforms are proposed for M15's catalogue. Version 10's polish
-  is carried into versions 18–25 by the M15 merge (2026-11-14). **Next: the
-  owner's `--bench` and a flight on version 25** (a fresh world again).
+  is carried into versions 18–25 by the M15 merge (2026-11-14). M15 closed
+  on version 25 (2026-12-07); milestone 16 resumes with task 2c.
 - **Open decision records (2026-11-11):** ADR-0022 (relight and mesh off
   the frame — proposed; **its gate is met** by the owner's bench: the two
   passes hold the frame thread ~320 ms of every sprinting second and the

@@ -5,11 +5,10 @@ on 2026-11-14; main had given 0021 to "Edits set the heightmap" in the
 meantime, so this one took the next free number. It supersedes ADR-0023,
 written in parallel for the same task.*
 
-- **Status:** Proposed (2026-11-04, M15 task 1). Accepted with M15's
-  retrospective, after the landform layers and the owner's walk or flights.
-  Sections 1–3 are built (task 1); sections 4–5 record the order the later
-  tasks must follow. Dunes (task 2a, version 9) are the first layer built;
-  see §4's note.
+- **Status:** **Accepted (2026-12-07)** with M15's retrospective, after
+  the owner's flight of version 22 and the fixes it asked for (versions
+  23–25). Proposed 2026-11-04 (M15 task 1). Every section is built; the
+  notes below record what was learnt building it.
 - **Context:** After M13 and M14 every climate has the same ground: one
   elevation field, coloured by biome and cut by rivers. M15 gives each
   climate its own landforms (`docs/landforms.md`, approved 2026-11-04):

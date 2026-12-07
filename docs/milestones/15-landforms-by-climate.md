@@ -14,7 +14,7 @@ erosion stage, and its lesson that water must fit the ground). Written
 2026-11-03 from `docs/vision.md` §9 and §10.1 and M14's decisions, at the
 owner's request.
 
-**Status: spec approved (2026-11-03)** — the owner's decisions at the end.
+**Status: complete (2026-12-07)** — retrospective at the end; spec approved 2026-11-03, the owner's decisions after the non-goals.
 Task 0 starts with the owner's re-bench of M14 at `GENERATOR_VERSION` 8.
 **Task 0 progress (2026-11-04):** the landform catalogue is drafted in
 `docs/landforms.md`; the owner answered its five questions (its Decisions
@@ -304,9 +304,8 @@ items, measured in the chunks over the survey's seeds:
   Still bare grey rock; colour is the owner's to judge. Seen and not yet
   fixed: the LOD under sea ice; ice blocks all light. The world emptying while flying was
   speed: 400–700 blocks a second, 3–6× sprint-flight, outruns generation.
-- Still to do in task 6: renders of every landform (the gallery has one
-  per landform at versions 18–22), the owner's `--bench` and walk, the
-  retrospective.
+- **Task 6 is done (2026-12-07):** the owner's `--bench` of version 25
+  and the retrospective below. **The milestone is closed.**
 
 ## Why this milestone exists
 
@@ -552,3 +551,107 @@ that, and its version is inferred from the build.
 5. **Order: dry lands first** (task 2), then ice (task 3).
 6. **The catalogue's five questions** (2026-11-04) are answered in
    `docs/landforms.md`, *Decisions*.
+
+## Retrospective (2026-12-07)
+
+Closed on the owner's word after his flight of version 22 and the fixes
+it asked for (versions 23–25): "I've already sent you a bunch of those.
+Let's move on" — the flight stands in for the walk, as M14's did. His
+`--bench` of version 25 is `docs/bench/bench-1796686197.md`.
+
+### What shipped
+
+- **Process weights in stage 1** (ADR-0026, accepted with this retro):
+  wind, flash flood, ice (in the last ice age's climate), weathering and
+  rain, as a smooth noisy map; the world map's `processes-*` and
+  `ice-age-*` layers.
+- **Landforms as height layers**, laid before the drainage network so
+  water fits them (M14's lesson), each a pure function of `(x, z)`:
+  - **dune seas** — transverse, linear, star and barchan dunes from the
+    tilted, seasonally swinging dune wind, 6–30 high;
+  - **mesas, buttes and benches** — Monument Valley's profile (caprock
+    cliff, steep slope, talus), ragged outlines, about half with a way
+    up; benches with sloped risers under cliff bands;
+  - **end moraines and drumlins** — moraines in lobes, drumlins staggered
+    along the ice flow;
+  - **inselbergs and tors** — domes as lobed, grooved massifs; tors in
+    courses;
+  - **dissected hills** — ridges closer with more rain.
+- **In the erosion stage:** glacial **U-troughs** (to ~560 deep), **fjords**
+  (184–258 deep on the tectonic terrain), **cirques** with tarns that open
+  downhill; rivers' **inner valleys** (8 blocks a decade of discharge, at
+  most 30); **canyons** cut by washes on caprock; **small streams** bent to
+  the low ground, with gullies on slopes.
+- **Bare rock on cliffs**, near and far: a steady slope of 1.5 a block;
+  dry-land cliffs banded to the floor, others stone.
+- **The LOD**: every layer sampled by the same functions; border skirts
+  that reach the foot of a cliff (hole census 76 → 15 at the owner's view).
+- **Instruments:** the readout names the landform; `dune_survey`,
+  `mesa_survey`, `valley_survey`, `stream_survey`, `valley_closeups`,
+  `every_landform_in_every_world`; every owner VIEW line re-rendered
+  headlessly before anything changed.
+
+### Criteria
+
+| # | Criterion | Result |
+|---|---|---|
+| 1 | Catalogue and ADR first | Met — `docs/landforms.md` approved 2026-11-04; ADR-0026 accepted with this retro |
+| 2 | Instruments first | Met — process maps, the readout, renders of each landform (gallery, versions 18–25) |
+| 3 | Each landform where Earth puts it | Met — as tests (dunes only in deserts and across the wind, mesas and canyons on flash-flood uplands, troughs and cirques only where ice lay, inselbergs on weathered plains, dissection closer with rain) |
+| 4 | Recognisable at walking speed | **By flight** — the owner's flight of version 22 found what did not read (mesas as walls, grey cliffs, featureless domes); versions 23–25 fixed each. Not walked |
+| 5 | Water still fits the ground | Met — every M14 water test passes, with four new shore and pond cases found on the way |
+| 6 | M14's carried items | Met — closed basins 19.3% over six seeds (≤ ~22%); rivers of 1–10 m³/s in valleys 30–32 deep at the median (≥ ~20) |
+| 7 | Every world, every size | **Mostly** — `every_landform_in_every_world` (four sizes, two seeds): every landform in every world from 204 km up; at 64 km one seed of two had no star dunes; the 32 km world has every family, but its deserts hold barchans only, no dune sea (too small for an erg) |
+| 8 | Near and far agree | Met — tested at stride 1; distant mesa walls watertight; one seam left (the LOD under sea ice, carried) |
+| 9 | Sound and fast | **Met in substance** — determinism, per-chunk independence, version bumped and pinned at every change, world creation +~3 s (network ~5 → ~8.5 s). The bench is 12–19% under the baseline's frame rate in most phases, but the two runs start on different ground (the tectonic terrain moved the land), and the difference is a near-fixed ~0.15–0.3 ms a frame, 0.5–0.6 where water fills the view — the water-depth pass (M16 task 2b) — plus 12–33% more triangles from rougher ground. CPU work per chunk fell on land (mesh 193 → 165 µs, relight 193 → 145) and rose over ocean (180 → 212–214) |
+| 10 | The owner's walk and a retrospective | Flight in place of the walk; this retro |
+
+### Found along the way
+
+- **Merging onto a moved terrain.** Tasks 1–4 sat on an unmerged branch
+  while milestone 16 replaced the terrain beneath them; merging (version
+  18) and re-checking (19) found straight moraines, drumlin grids and
+  cirques walled all round — each invisible on the old terrain.
+- **Water still found new edges to leak at**: ponds past a reach's end,
+  rivers a block above the sea at a region's edge, a fill raised out of
+  water but still counted under it. Each had a failing test first.
+- **Geometry from noise needs a smooth path.** Straight node-to-node lines
+  made ruled canyons and clipped valleys; polylines zigzagged; a curve
+  (Catmull–Rom offsets) and a subtractive fade were what read as natural.
+- **A rule judged at one neighbour makes fence posts.** Cliffs by one
+  step put stone posts on every terrace edge; a slope across five columns
+  does not.
+- **Rounding to whole beds made walls.** Bench levels rounded to 3-block
+  beds jumped whole steps at once — the sheer "walls" the owner flew past.
+- **Slits in distant walls were between LOD nodes**, not inside them:
+  fixed-depth skirts stopped short beside a cliff.
+
+### Known, carried forward
+
+- **Translucent ice** (the owner, 2026-12-07: now, with milestone 16):
+  sea ice blocks all light and the LOD caps polar sea, so there is no
+  seabed under it from below.
+- **Plateau canyons are rare** — no river from wetter ground crosses the
+  dry uplands; these are arroyos between mesas.
+- **Hillside streams often run across the slope** — the network's eight
+  directions between 128-block cells; bends of ±32 cannot turn a reach.
+- **Ocean streaming costs ~19% more per chunk** than the baseline's ocean,
+  and a sprint ends with ~370 chunks ready to mesh; milestone 16's mixed
+  underground chunks are measured against this.
+- **Inselbergs are grey**; colour by rock is geology's (milestone 16).
+- **Coastal landforms** (proposed for the catalogue) and **slot canyons**
+  — with geology.
+- Still from M13–M14: far-horizon pinholes (7 at the owner's view D),
+  distant large rivers as ribbons, reservoirs, seasons.
+
+### Lessons
+
+1. **Build on the terrain you ship on.** Four tasks tuned on terrain that
+   was being replaced had to be re-checked on the new one; the owner's
+   order (framework first) was right, and a branch left unmerged undid it.
+2. **The owner's flight found shape; the tests found leaks.** Every water
+   bug came from a test; every "this looks wrong" came from his eye.
+   Reproduce the VIEW line headlessly first, every time.
+3. **A bench compares like with like or it compares nothing.** Different
+   ground, different water pass: read the change in milliseconds per frame
+   and per chunk, not in fps.
