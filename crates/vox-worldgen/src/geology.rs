@@ -433,7 +433,7 @@ impl Strata {
 
 /// Rocks whose blocks [`rock_at`] varies within them: flint in chalk,
 /// veins in a pegmatite shell.
-fn speckled(rock: BlockId) -> bool {
+pub fn speckled(rock: BlockId) -> bool {
     matches!(rock, r::CHALK | r::FOSSIL_CHALK | r::PEGMATITE)
 }
 
@@ -2520,8 +2520,10 @@ mod tests {
                 });
                 assert_eq!(next, a - 1, "runs cover {a}..={b}");
                 let one = (a..=b).all(|wy| strata.rock(wy) == strata.rock(b));
-                let chalk = matches!(strata.rock(b), r::CHALK | r::FOSSIL_CHALK);
-                assert_eq!(strata.uniform(a, b).is_some(), one && !chalk);
+                assert_eq!(
+                    strata.uniform(a, b).is_some(),
+                    one && !speckled(strata.rock(b))
+                );
             }
         }
     }

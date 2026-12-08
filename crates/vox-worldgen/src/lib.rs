@@ -487,7 +487,9 @@ pub enum DrainageSource {
 ///   andesite on arcs) and dolerite sills in rift and flood-basalt cover.
 ///   The noise granites of M16's basement are gone. A thin bed between two
 ///   of one rock is its own stratum in the chunk cache (it had been
-///   merged away).
+///   merged away). A chunk wholly of rock varies a pegmatite shell's
+///   blocks as `block_at` does (fixed within version 29, before any world
+///   was made with it); the LOD shows the shell as granite.
 pub const GENERATOR_VERSION: u32 = 29;
 
 impl Generator {
@@ -1582,6 +1584,13 @@ fn lod_beds(top: i64, dome: Option<i64>, strata: &geology::Strata) -> LodBeds {
         hi = floor;
     }
     strata.runs(top - LOD_BED_DEPTH, hi, |low, _, rock| {
+        // A granite's shell is mostly granite, its pegmatite in pods too
+        // small for the distance to show (`geology::rock_at`).
+        let rock = if rock == vox_core::registry::PEGMATITE {
+            vox_core::registry::GRANITE
+        } else {
+            rock
+        };
         if k < LOD_BEDS {
             if k > 0 && beds[k - 1].1 == rock {
                 beds[k - 1].0 = low as i32 - 1;
@@ -1614,10 +1623,9 @@ fn rock_chunk(strata: &[geology::Strata], x0: i64, y0: i64, z0: i64) -> Chunk {
         let (lx, lz) = (k as i64 % n, k as i64 / n);
         let (x, z) = (x0 + lx, z0 + lz);
         column.runs(y0, y1, |low, high, rock| {
-            let chalk =
-                rock == vox_core::registry::CHALK || rock == vox_core::registry::FOSSIL_CHALK;
+            let speckled = geology::speckled(rock);
             for y in low..=high {
-                let block = if chalk {
+                let block = if speckled {
                     geology::rock_at(column, x, y, z)
                 } else {
                     rock
@@ -1647,6 +1655,43 @@ mod tests {
         for p in LocalPos::iter() {
             assert_eq!(a.get(p), b.get(p), "nondeterministic at {p:?}");
         }
+    }
+
+    /// A granite's pegmatite pods are the same block in a chunk made
+    /// wholly of rock as in [`Generator::block_at`] (M17 task 2: the rock
+    /// chunk had varied only chalk's blocks).
+    #[test]
+    fn pegmatite_pods_in_every_chunk_path() {
+        let g = Generator::new(0x7e22ac0de, WorldShape::DEFAULT);
+        let step = g.shape().size_x() / 200;
+        let (x, z, y) = (0..200 * 200)
+            .map(|k| ((k % 200) * step + 5, (k / 200) * step + 9))
+            .find_map(|(x, z)| {
+                let units = g.units(x, z);
+                let k = (0..units.len)
+                    .find(|&k| units.unit[k].rock == vox_core::registry::PEGMATITE)?;
+                let y = units.bottom[k] + 2;
+                (y < g.surface_height(x, z) - 80).then_some((x, z, y))
+            })
+            .expect("a buried pegmatite shell");
+        let pos = ChunkPos::new(x >> 5, y >> 5, z >> 5);
+        let chunk = g.generate_chunk(pos);
+        let (mut pods, mut granite) = (0, 0);
+        for p in LocalPos::iter() {
+            let (wx, wy, wz) = (
+                (pos.x << 5) + i64::from(p.x()),
+                (pos.y << 5) + i64::from(p.y()),
+                (pos.z << 5) + i64::from(p.z()),
+            );
+            let want = g.block_at(wx, wy, wz);
+            assert_eq!(chunk.get(p), want, "({wx}, {wy}, {wz})");
+            pods += usize::from(want == vox_core::registry::PEGMATITE);
+            granite += usize::from(want == vox_core::registry::GRANITE);
+        }
+        assert!(
+            pods > 0 && granite > pods,
+            "{pods} pods in {granite} granite"
+        );
     }
 
     /// A generator sharing `g`'s stage-1 maps but remembering no ground:
