@@ -1503,11 +1503,81 @@ mod geology_map {
             Zone::Migmatite => [160, 20, 30],
             Zone::Blueschist => [60, 90, 200],
             Zone::Eclogite => [30, 140, 120],
+            Zone::Contact => [120, 60, 110],
         }
     }
 
     pub(crate) fn rock_rgb(reg: &BlockRegistry, rock: BlockId) -> [u8; 3] {
         reg.color(rock).map(|c| (c * 255.0).round() as u8)
+    }
+
+    /// The bedrock at the ground over a window, close enough to see the
+    /// plutons, their aureoles and dikes (M17 task 2):
+    /// `WIN=x,z,size` (centre and side in blocks; by default an arc's
+    /// batholith on land), `WIN_PX` pixels a side.
+    #[test]
+    #[ignore]
+    fn bedrock_window() {
+        let (g, _, dir) = map_world();
+        let reg = BlockRegistry::default_set();
+        let px: usize = std::env::var("WIN_PX")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(800);
+        let (cx, cz, size) = match std::env::var("WIN") {
+            Ok(s) => {
+                let v: Vec<i64> = s.split(',').map(|v| v.trim().parse().unwrap()).collect();
+                (v[0], v[1], v[2])
+            }
+            Err(_) => {
+                let step = g.shape().size_x() / 40;
+                let geo = g.geology();
+                let site = (0..40 * 40)
+                    .flat_map(|k| geo.plutons_near(g.elevation(), (k % 40) * step, (k / 40) * step))
+                    .find(|p| {
+                        p.rock == vox_core::registry::GRANODIORITE
+                            && g.surface_height(p.x, p.z) > SEA_LEVEL_BLOCKS + 40
+                    })
+                    .expect("an arc pluton on land");
+                (site.x, site.z, 20_000)
+            }
+        };
+        let per = size as f64 / px as f64;
+        let mut img = vec![0u8; px * px * 3];
+        let mut legend: BTreeMap<&'static str, u32> = BTreeMap::new();
+        let heights: Vec<i64> = (0..px * px)
+            .map(|k| {
+                let x = cx - size / 2 + ((k % px) as f64 * per) as i64;
+                let z = cz - size / 2 + ((k / px) as f64 * per) as i64;
+                g.surface_height(x, z)
+            })
+            .collect();
+        for k in 0..px * px {
+            let x = cx - size / 2 + ((k % px) as f64 * per) as i64;
+            let z = cz - size / 2 + ((k / px) as f64 * per) as i64;
+            let h = heights[k];
+            let rock = g.units(x, z).at(h).rock;
+            *legend.entry(reg.get(rock).name).or_default() += 1;
+            // Light from the north-west, so the relief reads.
+            let (i, j) = (k % px, k / px);
+            let up = heights[j.saturating_sub(1) * px + i.saturating_sub(1)];
+            let shade = (1.0 + (up - h) as f64 / per * 0.8).clamp(0.55, 1.3);
+            let c = rock_rgb(&reg, rock);
+            let c = if h <= SEA_LEVEL_BLOCKS {
+                c.map(|v| (v as f64 * 0.5) as u8)
+            } else {
+                c.map(|v| (v as f64 * shade).min(255.0) as u8)
+            };
+            img[k * 3..k * 3 + 3].copy_from_slice(&c);
+        }
+        let path = dir.join(format!("window-{:x}-{cx}-{cz}-{size}.png", g.seed()));
+        write_png(&path, px as u32, px as u32, &img).unwrap();
+        println!("{} ({cx}, {cz}), {size} blocks a side", path.display());
+        let mut rocks: Vec<_> = legend.into_iter().collect();
+        rocks.sort_by_key(|(_, v)| std::cmp::Reverse(*v));
+        for (name, v) in rocks {
+            println!("  {name:<26} {:5.1}%", 100.0 * v as f64 / (px * px) as f64);
+        }
     }
 
     #[test]

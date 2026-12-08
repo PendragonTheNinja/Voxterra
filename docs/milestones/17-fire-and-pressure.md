@@ -126,7 +126,8 @@ or around any of this (milestone 20), or rock resistance in erosion
    (`GENERATOR_VERSION` 28)** — see *Task 1 as built*.
 2. **Intrusions**: plutons, their aureoles and pegmatite; dikes and
    sills; the cross-section shows them. New rocks: granodiorite, diorite,
-   pegmatite, dolerite, hornfels. One generator version.
+   pegmatite, dolerite, hornfels. One generator version. **Built
+   2026-12-08 (`GENERATOR_VERSION` 29)** — see *Task 2 as built*.
 3. **Volcanoes**: the volcano layer before the drainage network (as
    M15's inselbergs are, so rivers flow round them); each kind's shape,
    insides and surface; crater and caldera lakes; volcanic soils and
@@ -193,6 +194,85 @@ or around any of this (milestone 20), or rock resistance in erosion
   1.89 / 3.04 (v28); a stride-2 LOD node 3.30 / 3.29 against 3.40 /
   5.36. The best runs agree within a few per cent; the owner's bench is
   the measure.
+
+## Task 2 as built (2026-12-08)
+
+- **Where it lives.** `geology/intrusions.rs`. Bodies come from three
+  jittered lattices tiled with the world (plutons a cell per 2 048
+  blocks, dikes and sills per 1 024), each cell's sites computed on first
+  use into a `OnceLock` and kept for the world (`Intrusions`). A column
+  reads the 3×3 cells round it in each, so chunks agree at their seams
+  by construction. `Geology::intrude` runs after `metamorphose`:
+  plutons oldest first, then sills, then dikes, every body replacing only
+  units `older` than itself (older, or of its age and not laid down
+  after it). The generic `edit(units, lo, hi, f)` splits units at an
+  interval's ends and merges alike edited pieces; it leaves a column as
+  it was rather than overflow, which never happened over the test grid
+  (the most units is still 33 of 40, strata 31, mean 12.0).
+- **Plutons by setting** (ADR-0029 §3), two tries a cell where
+  batholiths form, one for gabbros: arcs granodiorite, diorite and some
+  granite (island arcs mostly diorite), Orean; collision cores granite,
+  Orean; old orogens granite at their suture's age; shields granite,
+  Eoan; rifts, plumes and continental tracks gabbro (Orean, Nivean,
+  Rhexian). Radius 150–900 blocks; roofs from 150 blocks above the
+  terrain's envelope (a shield's or old orogen's plutons are bare) to
+  320 below (a rift's gabbro), domed by 0.15 of the radius (30–120
+  blocks), then a sheer wall to the floor. An arc's plutons are drawn out
+  along the arc, 1.6–3 times longer than wide; others 1–1.8, any way.
+  Their outlines wander ±30% (`LOBES`), so a batholith is lobes, not
+  discs. The first run (roofs 150–420 below on arcs) brought plutonic
+  outcrop down from M16's noise granite's 4.1% of land to 2.3%. Batholiths
+  are exposed because arcs are lifted and worn, so the roofs were raised;
+  now 3.8%.
+- **Aureoles:** 16 blocks plus 5% of the radius over the roof and beside
+  the wall, thinning outward; country rock older than the pluton and
+  below the phyllite zone becomes hornfels (pelite, mafic), marble
+  (carbonate) or quartzite (psammite), `Zone::Contact`. Gneiss, granite
+  and salt are not baked, so an arc's plutons, in gneiss, have none.
+- **Pegmatite:** a granite's outer 6 blocks are a `PEGMATITE` unit, and
+  `rock_at` makes about a quarter of it pegmatite in pods (3×2×3 cells by
+  hash) and the rest granite, as flint is in chalk.
+- **Dikes:** sheets half a block to 3 either side of their line (1–6
+  wide), a few hundred to 2 000 blocks long, tapering over their last 40,
+  from the floor up through everything older: dolerite parallel to a
+  rift's axis (Orean), andesite along an arc, dolerite radiating from a
+  plume (Nivean), dolerite along a track's drift (Rhexian), and a
+  Ferrian swarm across each shield with one strike for the continent
+  (the Mackenzie swarm).
+- **Sills:** dolerite sheets 3–14 blocks thick, thinning to their edges
+  over 200–700 blocks, 15–160 below the envelope in a rift's or a track's
+  sedimentary cover, replacing only sedimentary rock.
+- **M16's interim granite is gone:** the noise granite in orogen cores
+  and old orogens, and an arc's all-granite root (now its continent's
+  basement, cut by the batholith).
+- **The chunk cache:** `Strata` became a list sized to its column
+  (`MAX_STRATA` is gone), and `uniform` compares strata by index: a thin
+  bed between two beds of one rock had been merged away
+  (`a_thin_bed_between_two_of_one_rock_is_not_uniform` failed first).
+- **Tests:** `intrusions_cut_what_is_older` builds each column twice,
+  with and without intrusions (`Params::pluton_density` and
+  `dike_density` at 0), and checks every block: unchanged, or a body over
+  rock older than it, or that rock baked, of the same protolith, age and
+  setting, within a pluton's reach (688 columns cut on a 70² grid in four
+  worlds: 2 298 bodies, 524 baked; every one of granite, granodiorite,
+  diorite, gabbro, dolerite and pegmatite present). Two mutations failed
+  it: dikes cutting everything, and aureoles baking younger beds.
+  `plutons_fit_their_settings` checks the table, radius and aspect.
+  `dikes_are_a_few_blocks_wide`: no dike's rock runs more than 9 blocks
+  along x or z across it. The M16 tests count intrusions as part of the
+  basement (a shield may be bare granite, a platform's cover may lie on
+  a pluton) and contact aureoles as outside the regional zones' order.
+- **Instruments:** `bedrock_window` (new) maps the bedrock at the ground
+  over a window (`WIN=x,z,size`, by default an arc's batholith), lit
+  from the north-west; `cross_section` and `geology_map` show the bodies.
+  Outcrop on land: plutonic 3.8% (granite 2.3, granodiorite 0.6,
+  diorite 0.2, gabbro 0.2), hornfels 0.2%. The readout says "granite
+  (Eoan, intruded)" and "hornfels (Thalassian, contact aureole, once
+  shale)".
+- **Cost** (release, best of three): the column function 0.51 µs (v28)
+  against 0.75 (v29); the outline's noise is computed only where a
+  pluton may reach. Strata are cached per chunk column, so that is a
+  quarter of a millisecond for a chunk column's whole stack.
 
 ## Non-goals
 

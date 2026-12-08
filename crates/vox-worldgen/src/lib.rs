@@ -478,7 +478,17 @@ pub enum DrainageSource {
 ///   amphibolite; blueschist and eclogite in the high-pressure belt beside
 ///   a suture. An orogen's core is a protolith passed through the field,
 ///   not one rock; no molasse on a core.
-pub const GENERATOR_VERSION: u32 = 28;
+///   29 — M17 task 2: intrusions (ADR-0029 §§3–4). Plutons by setting
+///   (granodiorite, diorite and granite on arcs; granite in collision
+///   cores, old orogens and shields; gabbro under rifts, plumes and
+///   tracks), elongated along an arc, lobate, each cutting only what is
+///   older; contact aureoles of hornfels, marble and quartzite; pegmatite
+///   pods in granites' shells; dike swarms 1–6 blocks wide (dolerite;
+///   andesite on arcs) and dolerite sills in rift and flood-basalt cover.
+///   The noise granites of M16's basement are gone. A thin bed between two
+///   of one rock is its own stratum in the chunk cache (it had been
+///   merged away).
+pub const GENERATOR_VERSION: u32 = 29;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -3531,7 +3541,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (28, 0x20d9_9ce7_0e02_4b60);
+        const PINNED: (u32, u64) = (29, 0xa4ea_5b81_ef3a_df18);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

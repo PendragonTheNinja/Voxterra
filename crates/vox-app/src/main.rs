@@ -1038,7 +1038,10 @@ impl App {
         let bedrock = units.at(c.surface.height);
         let names = &self.session.registry;
         // A metamorphic rock says what it was and how hot it got (M17).
-        let history = if bedrock.zone == vox_worldgen::geology::Zone::Unaltered {
+        let history = if bedrock.env == vox_worldgen::geology::Env::Intrusive {
+            // A body that cut the rest (M17 task 2): "granite (Eoan, intruded)".
+            format!("{:?}, intruded", bedrock.age)
+        } else if bedrock.zone == vox_worldgen::geology::Zone::Unaltered {
             format!("{:?}", bedrock.age)
         } else {
             format!(

@@ -31,6 +31,9 @@
 
 use std::sync::OnceLock;
 
+mod intrusions;
+pub use intrusions::{Dike, Intrusions, PEGMATITE_SHELL, Pluton, Sill, edit, older};
+
 use vox_core::registry as r;
 use vox_core::{BlockId, WorldShape};
 
@@ -126,6 +129,9 @@ pub enum Env {
     OceanCrust,
     /// Below the floor (§5): rock that flows.
     Deep,
+    /// A body that rose through the rest: a pluton, dike or sill
+    /// (ADR-0029 §§3–4). It cuts across the order of the beds.
+    Intrusive,
 }
 
 /// One unit of a column: what it is, when and where it was made, and what
@@ -154,6 +160,8 @@ pub enum Zone {
     Migmatite,
     Blueschist,
     Eclogite,
+    /// Baked beside a pluton: its contact aureole (ADR-0029 §4).
+    Contact,
 }
 
 impl Zone {
@@ -167,6 +175,7 @@ impl Zone {
             Self::Migmatite => "migmatite zone",
             Self::Blueschist => "blueschist zone",
             Self::Eclogite => "eclogite zone",
+            Self::Contact => "contact aureole",
         }
     }
 
@@ -188,7 +197,7 @@ impl Zone {
         match self {
             Self::Unaltered => 0,
             Self::Slate => 1,
-            Self::Phyllite => 2,
+            Self::Phyllite | Self::Contact => 2,
             Self::Schist | Self::Blueschist => 3,
             Self::Gneiss | Self::Eclogite => 4,
             Self::Migmatite => 5,
@@ -257,6 +266,10 @@ pub fn metamorphic_rock(protolith: BlockId, zone: Zone) -> Option<BlockId> {
     use Zone as Z;
     let rock = match (protolith_class(protolith), zone) {
         (_, Z::Unaltered) | (Protolith::Inert, _) => return None,
+        (Protolith::Pelite | Protolith::Mafic, Z::Contact) => r::HORNFELS,
+        (Protolith::Psammite, Z::Contact) => r::QUARTZITE,
+        (Protolith::Carbonate, Z::Contact) => r::MARBLE,
+        (Protolith::Ultramafic | Protolith::Felsic, Z::Contact) => return None,
         (Protolith::Pelite, Z::Slate) => r::SLATE,
         (Protolith::Pelite, Z::Phyllite) => r::PHYLLITE,
         (Protolith::Pelite, Z::Schist | Z::Blueschist | Z::Eclogite) => r::SCHIST,
@@ -339,79 +352,76 @@ impl Units {
 
 /// [`Units`] as the chunk generator keeps them: rock only, neighbours of
 /// the same rock merged, heights in `i16` (the world's vertical fits:
-/// `WORLD_Y_*_BLOCKS`). ~100 bytes a column.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// `WORLD_Y_*_BLOCKS`). As long as its column needs: ~4 bytes a stratum,
+/// a dozen or so on most columns.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Strata {
-    len: u8,
-    bottom: [i16; MAX_STRATA],
-    rock: [BlockId; MAX_STRATA],
+    /// `(bottom, rock)`, top first: stratum `i` fills the blocks above its
+    /// bottom up to the one above's. The last is the floor, down for ever.
+    beds: Box<[(i16, BlockId)]>,
 }
-
-/// The most strata a column keeps: fewer than its units, since neighbours
-/// of one rock merge, and held for every cached column (`columns_fit_their_stores`).
-pub const MAX_STRATA: usize = 32;
 
 impl Strata {
     pub fn from_units(units: &Units) -> Self {
-        let mut s = Strata {
-            len: 0,
-            bottom: [i16::MIN; MAX_STRATA],
-            rock: [r::AIR; MAX_STRATA],
-        };
-        let last = units.len - 1;
-        for (k, (bottom, unit)) in units.iter().enumerate() {
+        let mut beds: Vec<(i16, BlockId)> = Vec::with_capacity(units.len);
+        for (bottom, unit) in units.iter() {
             let b = bottom.clamp(i16::MIN as i64, i16::MAX as i64) as i16;
-            let n = s.len as usize;
-            // Out of room (never, at today's sizes): the stratum above runs
-            // on, keeping the last slot for the floor.
-            let full = n + 1 >= MAX_STRATA && k != last;
-            if n > 0 && (s.rock[n - 1] == unit.rock || full) {
-                s.bottom[n - 1] = b;
-            } else {
-                s.bottom[n] = b;
-                s.rock[n] = unit.rock;
-                s.len += 1;
+            match beds.last_mut() {
+                Some(last) if last.1 == unit.rock => last.0 = b,
+                _ => beds.push((b, unit.rock)),
             }
         }
-        s
+        Self {
+            beds: beds.into_boxed_slice(),
+        }
+    }
+
+    /// How many strata, the floor included.
+    pub fn len(&self) -> usize {
+        self.beds.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.beds.is_empty()
+    }
+
+    /// The stratum at height `wy`.
+    fn index(&self, wy: i64) -> usize {
+        self.beds
+            .iter()
+            .position(|&(b, _)| wy > i64::from(b))
+            .unwrap_or(self.beds.len() - 1)
     }
 
     /// The rock at height `wy`, without the flint in chalk
     /// ([`rock_at`] adds it).
     pub fn rock(&self, wy: i64) -> BlockId {
-        let n = self.len as usize;
-        for i in 0..n {
-            if wy > i64::from(self.bottom[i]) {
-                return self.rock[i];
-            }
-        }
-        self.rock[n - 1]
+        self.beds[self.index(wy)].1
     }
 
-    /// The rock at `lo..=hi` if it is one rock all the way, chalk excepted
-    /// (its flint makes it never uniform).
+    /// The rock at `lo..=hi` if it is one stratum all the way, chalk and
+    /// pegmatite excepted (their flint and veins make them never uniform).
+    /// One stratum, not one rock at both ends: a thin bed may lie between
+    /// two of the same rock.
     pub fn uniform(&self, lo: i64, hi: i64) -> Option<BlockId> {
-        let rock = self.rock(hi);
-        (rock == self.rock(lo) && rock != r::CHALK && rock != r::FOSSIL_CHALK).then_some(rock)
+        let k = self.index(hi);
+        let rock = self.beds[k].1;
+        (k == self.index(lo) && !speckled(rock)).then_some(rock)
     }
 
     /// Runs of rock from `hi` down to `lo`, inclusive, each as
     /// `(lowest, highest, rock)`, highest run first.
     pub fn runs(&self, lo: i64, hi: i64, mut each: impl FnMut(i64, i64, BlockId)) {
         let mut top = hi;
-        let n = self.len as usize;
-        for i in 0..n {
-            let bottom = if i + 1 == n {
-                i64::MIN
-            } else {
-                i64::from(self.bottom[i])
-            };
+        let n = self.beds.len();
+        for (i, &(b, rock)) in self.beds.iter().enumerate() {
+            let bottom = if i + 1 == n { i64::MIN } else { i64::from(b) };
             if top <= bottom {
                 continue;
             }
             let low = (bottom + 1).max(lo);
             if low <= top {
-                each(low, top, self.rock[i]);
+                each(low, top, rock);
             }
             top = bottom;
             if top < lo {
@@ -419,6 +429,12 @@ impl Strata {
             }
         }
     }
+}
+
+/// Rocks whose blocks [`rock_at`] varies within them: flint in chalk,
+/// veins in a pegmatite shell.
+fn speckled(rock: BlockId) -> bool {
+    matches!(rock, r::CHALK | r::FOSSIL_CHALK | r::PEGMATITE)
 }
 
 /// Whether a rock is clastic — made of grains washed or blown together:
@@ -443,9 +459,24 @@ pub fn rock_at(strata: &Strata, x: i64, wy: i64, z: i64) -> BlockId {
     let rock = strata.rock(wy);
     if (rock == r::CHALK || rock == r::FOSSIL_CHALK) && flint(x, wy, z) {
         r::FLINT
+    } else if rock == r::PEGMATITE && !vein(x, wy, z) {
+        // A granite's shell is granite, with pegmatite in pods through it.
+        r::GRANITE
     } else {
         rock
     }
+}
+
+/// Whether a block of a granite's outer shell is pegmatite: pods a few
+/// blocks across, about a quarter of the shell.
+fn vein(x: i64, wy: i64, z: i64) -> bool {
+    let h = mix64(
+        (x.div_euclid(3) as u64)
+            ^ (z.div_euclid(3) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ (wy.div_euclid(2) as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+            ^ 0x9E6A,
+    );
+    h.is_multiple_of(4)
 }
 
 /// Whether a block of chalk holds a flint nodule: every
@@ -480,6 +511,10 @@ pub struct Params {
     /// Blocks of depth per metamorphic zone below the datum (ADR-0029
     /// §2): the geothermal gradient, ~100 °C a zone.
     pub grade_depth: f32,
+    /// Scales how many plutons, and how many dikes and sills, a setting
+    /// keeps (ADR-0029 §7): 1 is the design's.
+    pub pluton_density: f32,
+    pub dike_density: f32,
 }
 
 impl Default for Params {
@@ -490,6 +525,8 @@ impl Default for Params {
             shield_below: 0.3,
             basin_above: 0.38,
             grade_depth: 300.0,
+            pluton_density: 1.0,
+            dike_density: 1.0,
         }
     }
 }
@@ -598,6 +635,8 @@ pub struct Geology {
     greenstone: LandformNoise,
     banding: LandformNoise,
     fold_phase: LandformNoise,
+    /// Plutons, dikes and sills, their lattices filled as columns ask.
+    intrusions: OnceLock<Intrusions>,
 }
 
 /// The smooth weights a column's stack is built from (module docs, 1).
@@ -643,6 +682,8 @@ struct Weights {
     event: Option<Age>,
     /// The high-pressure belt beside a suture, `[0, 1]`.
     hp: f32,
+    /// Distance across the strongest arc, for its dikes' strike.
+    arc_over: f32,
 }
 
 impl Geology {
@@ -683,6 +724,7 @@ impl Geology {
             greenstone: n(2_600, 7),
             banding: n(420, 8),
             fold_phase: n(6_000, 9),
+            intrusions: OnceLock::new(),
         }
     }
 
@@ -791,6 +833,9 @@ impl Geology {
                     } if over > 0.0 => {
                         let set = ARC_SETBACK as f32 * bhw;
                         let arc = fade * band(over, set * 0.6, bhw);
+                        if arc > w.arc {
+                            w.arc_over = over;
+                        }
                         w.arc = w.arc.max(arc);
                         if ARC_HEAT * arc > w.heat {
                             w.heat = ARC_HEAT * arc;
@@ -807,7 +852,11 @@ impl Geology {
                         ..
                     } if over > 0.0 => {
                         let set = ARC_SETBACK as f32 * bhw;
-                        w.island_arc = w.island_arc.max(fade * band(over, set * 0.6, bhw));
+                        let arc = fade * band(over, set * 0.6, bhw);
+                        if arc > w.island_arc {
+                            w.arc_over = over;
+                        }
+                        w.island_arc = w.island_arc.max(arc);
                     }
                     Boundary::Suture(age) => {
                         let s = boundary.belt_strength() as f32;
@@ -1118,6 +1167,7 @@ impl Geology {
         b.floor(lowest - depth);
         let mut units = b.finish(province);
         metamorphose(&mut units, w, self.params.grade_depth);
+        self.intrude(elevation, x, z, &mut units);
         units
     }
 
@@ -1154,9 +1204,6 @@ impl Geology {
             return unit(rock, age, Env::OceanCrust);
         }
         if w.core > 0.5 {
-            if granite > 0.55 {
-                return unit(r::GRANITE, Age::Orean, Env::Crystalline);
-            }
             // The margin crushed in the collision, before its grade
             // (ADR-0029 §2): mud, with sand, lime and lava in bands along
             // strike — more lava beside the suture, where ocean floor
@@ -1168,15 +1215,10 @@ impl Geology {
                 .min(age_before(w.event.unwrap_or(Age::Orean)));
             return protolith_band(p, w.hp > 0.5, age);
         }
-        if w.arc > 0.5 {
-            // The arc's root: its batholith.
-            return unit(r::GRANITE, Age::Orean, Env::Crystalline);
-        }
+        // An arc's root is its continent's basement, and the batholith's
+        // plutons cut it (ADR-0029 §3).
         if w.old > 0.5 {
             let event = w.old_age.unwrap_or(Age::Thalassian);
-            if granite > 0.5 {
-                return unit(r::GRANITE, event, Env::Crystalline);
-            }
             // As a core's, laid down before the orogeny that buried it.
             let p = wave(w.suture_over.max(-w.suture_over) / 140.0 + band);
             return protolith_band(p, w.hp > 0.5, age_before(event));
@@ -1871,10 +1913,155 @@ mod tests {
     }
 
     fn layered(u: &Unit) -> bool {
-        u.env != Env::Deep
+        !matches!(u.env, Env::Deep | Env::Intrusive)
     }
 
     /// Superposition (§2): down any column, each unit is as old as the
+    /// Cross-cutting and baked contacts (ADR-0029 §§3–4, M17 criterion
+    /// 4): against the same column with no intrusions, every block is
+    /// unchanged, or a body over rock older than it, or that rock baked
+    /// beside a pluton older rock than which it is. Younger beds lie on a
+    /// body untouched.
+    #[test]
+    fn intrusions_cut_what_is_older() {
+        let (mut bodies, mut baked, mut columns) = (0u32, 0u32, 0u32);
+        let mut rocks = std::collections::BTreeMap::new();
+        for g in worlds() {
+            let geo = g.geology();
+            let plain = Geology::with_params(
+                g.seed(),
+                g.shape(),
+                g.tectonics(),
+                Params {
+                    pluton_density: 0.0,
+                    dike_density: 0.0,
+                    ..Params::default()
+                },
+            );
+            for (x, z) in grid(&g, 70) {
+                let (cut, was) = (g.units(x, z), plain.units(g.elevation(), x, z));
+                if cut == was {
+                    continue;
+                }
+                columns += 1;
+                let mut heights: Vec<i64> = cut.bottom[..cut.len - 1]
+                    .iter()
+                    .chain(&was.bottom[..was.len - 1])
+                    .map(|b| b + 1)
+                    .collect();
+                heights.sort_unstable();
+                heights.dedup();
+                for y in heights {
+                    let (n, o) = (cut.at(y), was.at(y));
+                    if n == o {
+                        continue;
+                    }
+                    let near = || {
+                        geo.plutons_near(g.elevation(), x, z).into_iter().any(|p| {
+                            let dx = g.shape().delta_x(p.x, x) as f32;
+                            let dz = g.shape().delta_z(p.z, z) as f32;
+                            (dx * dx + dz * dz).sqrt() < p.extent() && older(&o, p.age)
+                        })
+                    };
+                    if n.env == Env::Intrusive {
+                        bodies += 1;
+                        *rocks.entry(n.rock.0).or_insert(0u32) += 1;
+                        assert!(
+                            older(&o, n.age),
+                            "({x}, {y}, {z}): {:?} of {:?} cuts {o:?}\n{cut:?}",
+                            n.rock,
+                            n.age
+                        );
+                    } else {
+                        baked += 1;
+                        assert_eq!(n.zone, Zone::Contact, "({x}, {y}, {z}): {o:?} became {n:?}");
+                        assert_eq!((n.protolith, n.age, n.env), (o.protolith, o.age, o.env));
+                        assert_eq!(Some(n.rock), metamorphic_rock(o.protolith, Zone::Contact));
+                        assert!(near(), "({x}, {y}, {z}): baked with no pluton by");
+                    }
+                }
+            }
+        }
+        eprintln!("{columns} columns cut: {bodies} bodies, {baked} baked; {rocks:?}");
+        assert!(columns > 300 && bodies > 300 && baked > 50);
+        for rock in [
+            r::GRANITE,
+            r::GRANODIORITE,
+            r::DIORITE,
+            r::GABBRO,
+            r::DOLERITE,
+            r::PEGMATITE,
+        ] {
+            assert!(rocks.contains_key(&rock.0), "no {rock:?} in any world");
+        }
+    }
+
+    /// Each setting its own plutons (ADR-0029 §3's table).
+    #[test]
+    fn plutons_fit_their_settings() {
+        let mut n = 0;
+        for g in worlds() {
+            let geo = g.geology();
+            for (x, z) in grid(&g, 24) {
+                for p in geo.plutons_near(g.elevation(), x, z) {
+                    n += 1;
+                    let w = geo.weights(g.elevation(), p.x, p.z);
+                    let arc = w.arc.max(w.island_arc) > 0.5;
+                    match p.rock {
+                        r::GRANODIORITE | r::DIORITE => assert!(arc, "{p:?} off an arc"),
+                        r::GRANITE => assert!(
+                            arc || w.core > 0.5 || w.old > 0.5 || w.shield > 0.5,
+                            "{p:?}"
+                        ),
+                        r::GABBRO => {
+                            assert!(w.rift.max(w.plume).max(w.track) > 0.5 && !arc, "{p:?}")
+                        }
+                        other => panic!("a pluton of {other:?}"),
+                    }
+                    assert!(p.radius >= 150.0 && p.radius <= 900.0);
+                    assert!(p.aspect >= 1.0 && p.aspect <= 3.0);
+                }
+            }
+        }
+        assert!(n > 100, "{n} plutons");
+    }
+
+    /// Dikes are sheets 1–6 blocks thick, true size (ADR-0029 §4): across
+    /// the strike a dike's rock runs no more than its width (8 on a
+    /// diagonal) along x or along z.
+    #[test]
+    fn dikes_are_a_few_blocks_wide() {
+        let mut dikes = 0;
+        for g in worlds() {
+            for (x, z) in grid(&g, 160) {
+                let units = g.units(x, z);
+                let k = units.len - 2;
+                let u = units.unit[k];
+                if u.env != Env::Intrusive || !matches!(u.rock, r::DOLERITE | r::ANDESITE) {
+                    continue;
+                }
+                // Halfway up the dike, the same height in every column.
+                let y = units.bottom[k] + 1;
+                let run = |dx: i64, dz: i64| {
+                    let mut n = 1;
+                    for sign in [-1, 1] {
+                        for s in 1..=12 {
+                            if g.units(x + sign * s * dx, z + sign * s * dz).at(y) != u {
+                                break;
+                            }
+                            n += 1;
+                        }
+                    }
+                    n
+                };
+                let width = run(1, 0).min(run(0, 1));
+                dikes += 1;
+                assert!(width <= 9, "({x}, {z}): a dike {width} wide");
+            }
+        }
+        assert!(dikes > 20, "{dikes} dikes");
+    }
+
     /// Metamorphism has a geography (ADR-0029 §2, M17 criterion 3): in
     /// every column grade never falls with depth; every metamorphic rock is
     /// its protolith at its zone; nothing younger than the event is
@@ -1896,6 +2083,9 @@ mod tests {
                         continue;
                     }
                     altered += 1;
+                    if u.zone == Zone::Contact {
+                        continue; // a pluton's overprint, not the regional field
+                    }
                     let rank = u.zone.rank();
                     assert!(
                         rank >= above,
@@ -1909,6 +2099,9 @@ mod tests {
                             Some(u.rock),
                             "({x}, {z}) {u:?}"
                         );
+                    }
+                    if u.zone == Zone::Contact {
+                        continue; // baked by a pluton: `intrusions_cut_what_is_older`
                     }
                     let event = w.event.expect("an altered unit has an event");
                     assert!(u.age <= event, "({x}, {z}): {u:?} younger than {event:?}");
@@ -1956,24 +2149,45 @@ mod tests {
         );
     }
 
-    /// A column fits its stores: the units, with room to spare, and the
-    /// strata the chunk generator caches.
+    /// A chunk is one rock only if it is one stratum: shale over a thin
+    /// sandstone over shale is three, though its top and bottom agree.
+    #[test]
+    fn a_thin_bed_between_two_of_one_rock_is_not_uniform() {
+        let mut units = Builder::new(100.0);
+        units.put(unit(r::SHALE, Age::Rhexian, Env::Shelf), 10.0);
+        units.put(unit(r::SANDSTONE, Age::Rhexian, Env::Shelf), 3.0);
+        units.put(unit(r::SHALE, Age::Thalassian, Env::Shelf), 40.0);
+        units.put(unit(r::GNEISS, Age::Eoan, Env::Crystalline), f32::INFINITY);
+        units.floor(-900.0);
+        let strata = Strata::from_units(&units.finish(Province::Platform));
+        // Shale at 95 and at 70; sandstone from 88 to 90.
+        assert_eq!(strata.rock(95), r::SHALE);
+        assert_eq!(strata.rock(89), r::SANDSTONE);
+        assert_eq!(strata.uniform(70, 95), None);
+        assert_eq!(strata.uniform(60, 85), Some(r::SHALE));
+    }
+
+    /// A column fits its units with room to spare; the strata the chunk
+    /// generator caches are sized to their column, and reported.
     #[test]
     fn columns_fit_their_stores() {
-        let (mut most, mut most_strata) = (0usize, 0usize);
+        let (mut most, mut most_strata, mut beds) = (0usize, 0usize, 0usize);
+        let mut columns = 0usize;
         for g in worlds() {
             for (x, z) in grid(&g, 60) {
                 let units = g.units(x, z);
                 most = most.max(units.len);
-                most_strata = most_strata.max(Strata::from_units(&units).len as usize);
+                let n = Strata::from_units(&units).len();
+                most_strata = most_strata.max(n);
+                beds += n;
+                columns += 1;
             }
         }
-        println!("most units {most}, most strata {most_strata}");
-        assert!(most < MAX_UNITS - 2, "{most} units of {MAX_UNITS}");
-        assert!(
-            most_strata < MAX_STRATA,
-            "{most_strata} strata of {MAX_STRATA}"
+        println!(
+            "most units {most}, most strata {most_strata}, mean strata {:.1}",
+            beds as f64 / columns as f64
         );
+        assert!(most < MAX_UNITS - 2, "{most} units of {MAX_UNITS}");
     }
 
     /// one above it or older.
@@ -2141,8 +2355,10 @@ mod tests {
                     }
                     // Beds as laid down: an isograd cuts across them
                     // (ADR-0029 §2), so a metamorphosed piece is not a sheet.
-                    let sheet = !matches!(u.env, Env::Crystalline | Env::Volcanic | Env::Deep)
-                        && u.zone == Zone::Unaltered
+                    let sheet = !matches!(
+                        u.env,
+                        Env::Crystalline | Env::Volcanic | Env::Deep | Env::Intrusive
+                    ) && u.zone == Zone::Unaltered
                         && !split(&a, k)
                         && !split(&b, k);
                     if !sheet || a.bottom[k] == i64::MIN || b.bottom[k] == i64::MIN {
@@ -2236,19 +2452,31 @@ mod tests {
                         let (over, under) = (layers[k - 1], layers[k]);
                         // Laid down, on rock that crystallised: a nonconformity.
                         assert_ne!(over.env, Env::Crystalline, "({x}, {z})");
+                        // Or the basement was cut away entirely, and the cover
+                        // lies on the pluton that replaced it.
+                        let on_pluton = units.unit[units.len - 2].env == Env::Intrusive;
                         assert!(
-                            under.env == Env::Crystalline || under.rock == r::BANDED_IRON,
+                            under.env == Env::Crystalline
+                                || under.rock == r::BANDED_IRON
+                                || on_pluton,
                             "({x}, {z})"
                         );
                         assert!(under.age <= over.age, "({x}, {z})");
                     }
                     Province::Shield => {
-                        // The basement is the last unit above the floor,
-                        // with the pieces isograds split from it.
-                        let mut cover = units.len - 2;
-                        while cover > 0 && split(&units, cover - 1) && {
-                            let (a, b) = (units.unit[cover - 1], units.unit[cover]);
-                            a.protolith == b.protolith && a.age == b.age
+                        // The basement is the deepest laid unit above the
+                        // floor, with the pieces isograds split from it and
+                        // the plutons and dikes that cut it (ADR-0029 §3).
+                        let laid = |u: &Unit| !matches!(u.env, Env::Deep | Env::Intrusive);
+                        // A pluton may have replaced all of it: bare granite.
+                        let Some(base) = (0..units.len).rev().map(|k| units.unit[k]).find(laid)
+                        else {
+                            continue;
+                        };
+                        let mut cover = units.len - 1;
+                        while cover > 0 && {
+                            let u = units.unit[cover - 1];
+                            !laid(&u) || (u.protolith == base.protolith && u.age == base.age)
                         } {
                             cover -= 1;
                         }

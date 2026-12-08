@@ -209,3 +209,29 @@ As decided, with these values and corrections (the milestone spec's
   gneiss, which blueschist does not overprint. The paired belts are the
   sutures'.
 - Foreland molasse no longer lies on the orogen core that shed it.
+
+## As built: task 2 (2026-12-08, generator version 29)
+
+As decided, with these values and corrections (the spec's *Task 2 as
+built* has the numbers):
+
+- **Shields have plutons of their own:** Eoan granite, as the table's
+  craton row says, two tries a cell, roofs up to 150 blocks above the
+  envelope. So a shield is granite in gneiss and greenstone, and some of
+  its columns are granite to the floor.
+- **Arc plutons are elongated along the arc** (1.6–3 times longer than
+  wide), and every pluton's outline is lobed, ±30%. Discs had read as
+  circles on the map.
+- **Roofs are shallower than first set.** An arc's lie 0–260 blocks
+  under the terrain's envelope, a core's from 60 above to 220 below, an
+  old orogen's from 120 above. The first values put the batholiths out of
+  reach of all but the deepest valleys; real ones are exposed because
+  arcs are lifted and worn as they grow.
+- **Aureoles skip gneiss, granite and salt**, which have no contact rock
+  in the table. An arc's plutons, in its gneiss basement, show none.
+- **A shield's dike swarm** has one strike per continent and is Ferrian.
+  Dikes run from the floor to the ground, through everything older: the
+  erosion that bared them is the same that bared the plutons.
+- **Edits never overflow a column:** an edit that would is dropped, and
+  over the test grid none was. The stack's most is still 33 units.
+
