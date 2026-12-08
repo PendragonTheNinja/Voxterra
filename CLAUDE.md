@@ -25,6 +25,18 @@ Minecraft and Vintage Story, with three pillars that rank above everything else:
 This is a long-horizon solo project (multi-year). There are no deadlines.
 "Do it right" beats "do it fast" in every tradeoff.
 
+**Two phases (owner, 2026-12-08).** The project starts as a test of
+whether a world can be generated the way the real one is made: physics,
+geology, hydrology, climate, topography. The aim of **phase 1, the world**,
+is that someone expert in those fields could walk it and see, and
+appreciate, why it looks the way it does. **Phase 2, the game**, begins
+once the major worldgen systems are mostly done. They do not have to be
+perfect: they stay adjustable afterwards. Until then gameplay waits (see
+*Intentionally deferred*). Pillar 2 is therefore the current work.
+Pillar 1 constrains it all the way through: the world must stay cheap to
+generate and to draw. Pillar 3 governs phase 2 and every hardcore option
+in it.
+
 ## Core technical decisions (see docs/decisions/ for rationale)
 
 - **Custom engine.** No Unity, no Unreal, no engine forks. We use libraries for
@@ -49,9 +61,14 @@ This is a long-horizon solo project (multi-year). There are no deadlines.
 - **Lighting is true 3D propagation.** Skylight cannot be a top-down column
   scan (cubic chunks make that impossible). Heightmap hints are an optimization
   layer only, never the source of truth.
-- **LOD is an octree over chunks.** Full-resolution chunks at the leaves,
-  downsampled voxel data at higher nodes. The chunk system and worldgen must
-  stay compatible with generating/meshing at reduced resolution.
+- **LOD is a stack of node rings drawn from the generator** (ADR-0008,
+  ADR-0014, geomorph ADR-0009). Each level is a ring of heightfield nodes
+  sampled straight from the seed (`lod_surface`), at twice the previous
+  level's stride, out to 64 km at eight levels. Player edits reach it
+  through the saved edit overlay. Full-resolution chunks are drawn inside
+  the rings; LOD never draws where they do. The full octree, with
+  downsampled voxel data at higher nodes, is deferred, so the chunk system
+  and worldgen must stay able to generate and mesh at reduced resolution.
 - **Worldgen is a two-stage pipeline.** Stage 1 (world creation): low-res
   planetary simulation — tectonics, climate, biome maps. Stage 2 (chunk gen):
   local detail derived deterministically from stage-1 maps. Any chunk at any
@@ -164,8 +181,10 @@ crates: `vox-sim`, `vox-net`, `vox-client`, `vox-server`.
 
 ## Workflow rules (human + LLM)
 
-- Nathan applies all changes and runs all commands himself; provide exact,
-  copy-pasteable edits and commands.
+- Claude edits, builds, tests and commits in its cloud container and
+  pushes to that session's branch (see below). Nathan reviews, merges to
+  `main`, tags releases, and does every check that needs his eyes, his
+  GPU or his machine. Commands for him are exact and copy-pasteable.
 - Every milestone gets a spec in `docs/milestones/` (goal, acceptance criteria,
   non-goals) **before** implementation begins.
 - Every significant architectural choice gets an ADR in `docs/decisions/`
@@ -177,28 +196,34 @@ crates: `vox-sim`, `vox-net`, `vox-client`, `vox-server`.
 - Batch related changes; commits include a short changelog.
 - "Primary dev platform is native Windows (PowerShell); commands should be PowerShell-compatible."
 
-## AI collaborator sandbox workflow (how a Claude instance works this repo)
+## AI collaborator workflow (how a Claude instance works this repo)
 
-A Claude instance runs in a **Linux sandbox** and cannot see or run the game.
-The division of labour:
+Claude works in a **cloud container** (Claude Code on the web, from
+2026-10) with a fresh clone. The container has Rust 1.97 with clippy and
+rustfmt, and the whole workspace (vox-render and vox-app included)
+compiles. `cargo test`, `cargo clippy --workspace --all-targets -- -D
+warnings` and `cargo fmt --all -- --check` run there as they do natively.
+vox-render's tests run too (no GPU needed), including naga validation of
+every shader. The division of labour:
 
-- **Claude:** clones the repo to `/home/claude/voxterra`, edits and *headlessly
-  verifies* `vox-core` and `vox-mesh`, then hands changed files back via
-  `present_files`. After Nathan pushes, Claude re-syncs its clone to
-  `origin/main` (`git fetch` + `reset --hard origin/main` + `clean -fd`).
-- **Nathan:** applies the files on native Windows, runs the gauntlet, compiles
-  the full app (incl. `vox-app`/`vox-render`), and is the **only** visual /
-  GPU / runtime check. `vox-app` and `vox-render` are **review-only** in the
-  sandbox — they need edition-2024 + a GPU and will not compile there.
+- **Claude:** edits, runs the gauntlet's build, clippy, fmt and tests,
+  runs the game under a software GPU where that tells anything (below),
+  commits, and pushes to the session's branch. It never pushes to `main`
+  without being asked.
+- **Nathan:** merges the branch to `main`, tags each release, and is the
+  **only** check of how anything looks or feels and of every performance
+  number that counts (the bench on his GPU). The owner's walk or flight
+  closes a milestone.
 - **Commit and push at every task boundary, not just at milestone ends.** The
-  sandbox is wiped between sessions, so an unpushed change exists in exactly one
+  container is wiped between sessions, so an unpushed change exists in exactly one
   place. M09's completion and four M10 tasks once sat uncommitted on one disk for
   weeks, and the `v0.9.0-m09` tag was cut from the in-progress commit because the
   tagging steps omitted `git add`/`git commit`. **Commit before tagging.**
-  Commit messages are a single line (multi-line `-m` breaks in PowerShell).
+  The commit subject is a single line (multi-line `-m` breaks in PowerShell).
 - **At the start of a session, verify the remote before trusting it.** Check
-  `git log` on a fresh clone; if the work under discussion isn't there, stop and
-  say so before auditing or editing anything.
+  `git log` on a fresh clone, and compare it with the session branches
+  that may hold work not yet merged. If the work under discussion isn't
+  there, stop and say so before auditing or editing anything.
 - **Keep every image.** Every map, render and screenshot made during a
   milestone goes into `docs/gallery/<milestone>/` with a line in its README
   (what it shows, the commit it shows) — before/after pairs especially.
@@ -208,15 +233,6 @@ The division of labour:
 - **Judge terrain at ground speed.** Survival sprint is 5.612 m/s; spectator
   sprint-flight is 120 m/s, **21× faster**. One minute of flight is twenty-one
   minutes on foot. Every walking-time figure in the docs is ground sprint.
-
-**Cloud sessions (Claude Code on the web, from 2026-10).** The container
-has Rust 1.97 with clippy and rustfmt, and the whole workspace — vox-render and
-vox-app included — compiles, so `cargo test` on the headless crates,
-`cargo clippy --workspace --all-targets -- -D warnings` and
-`cargo fmt --all -- --check` run as they do natively, and the `fixcheck` and
-clippy workarounds below are unnecessary there. vox-render's tests run too
-(no GPU needed), including naga validation of every shader. Every visual
-check, and every performance number that counts, is still Nathan's alone.
 
 **The game itself runs in the cloud container, slowly** (from the 2026-11
 audit): a software GPU under a virtual display runs the real binary at
@@ -237,33 +253,18 @@ Read the telemetry lines: the world has settled when `gen`, `dirty` and
 streaming, lighting or meshing should be run this way, old build against
 new, before it is handed over. It cannot judge how anything looks or feels.
 
-**Headless test setup (`fixcheck`).** The sandbox's stock toolchain is older
-than the project's Rust 1.96 / edition 2024, so to run `vox-core`/`vox-mesh`
-tests Claude builds a throwaway `fixcheck/` workspace: copy those two crates,
-downgrade `edition = "2024"` → `"2021"` in both Cargo.tomls, restrict the
-workspace `members` to just those two, and rewrite any edition-2024-only syntax
-to a 2021 equivalent (e.g. let-chains → nested `if`, `Option::is_none_or` →
-`map_or(true, …)`). **These shims are sandbox-only and must never be committed
-— the real files stay on edition 2024.** Find the current 2024-only constructs
-by letting the copy fail to compile; they move around as the code evolves, so
-don't hard-code a fixed list.
+**Clippy.** `docs/notes/clippy-lints.md` lists every lint that has broken
+this build, with fixes. Append to it whenever a new one bites.
 
-**Clippy.** Cannot be installed in the sandbox (neither `rustup component add`
-nor apt). **Read `docs/notes/clippy-lints.md` before handing off any Rust change** —
-it lists every lint that has actually broken this build, with fixes and a
-pre-handoff grep checklist, and it is the accumulated memory of round-trips
-already paid for. Append to it whenever a new lint bites.
+*Historical (before 2026-10):* Claude once worked in a Linux sandbox with
+an old toolchain and no clippy, where vox-render and vox-app would not
+compile. It tested vox-core and vox-mesh in a throwaway `fixcheck/`
+workspace downgraded to edition 2021, and Nathan applied its files by
+hand. None of that applies in the cloud container. Never commit an
+edition shim.
 
-Note the trap it documents: clippy on edition 2024 sometimes *wants* syntax the
-sandbox cannot compile (e.g. `collapsible_if` → let-chains). Write the modern
-form in the real file and shim it only in the `fixcheck` copy.
-
-`vox-render` and `vox-app` cannot be compiled in the sandbox at all, so their
-lints surface only natively — scan those changes especially carefully. Nathan
-runs the real clippy gauntlet natively before every commit; treat that pass as
-authoritative.
-
-**The gauntlet (Nathan runs before every commit, native PowerShell):**
+**The gauntlet (before every commit; Claude runs all but the last line in
+the container, Nathan runs it natively in PowerShell before he merges):**
 
     cargo build
     cargo clippy --workspace --all-targets -- -D warnings
@@ -275,8 +276,8 @@ authoritative.
 **Recurring gotchas (each has cost a build cycle):**
 - `vox-core`'s public API is an **explicit re-export allowlist** in
   `crates/vox-core/src/lib.rs` (`pub use light::{…}`). Any new `pub fn` that
-  `vox-app` calls must be added there; the sandbox can't catch the omission
-  because it never compiles `vox-app`.
+  `vox-app` calls must be added there. Only a build of `vox-app` catches
+  the omission; a test of `vox-core` alone does not.
 - **A new block needs a permanent `key`** (ADR-0024), and
   `M14_BLOCK_KEYS` is frozen: it is the block table of every world saved
   before worlds kept one. Never reorder or edit it; append new blocks to
@@ -304,129 +305,81 @@ authoritative.
 
 ## Intentionally deferred (do not build these yet)
 
-Multiplayer/networking, modding API, audio, entities/mobs, combat, survival
-mechanics (hunger, temperature), the full LOD octree, real worldgen, and all
-skill systems (mining cave-ins, tree felling). They are on the roadmap; their
-absence is deliberate, not an oversight. Do not add speculative hooks for them
+**All gameplay waits for phase 2** (see *Two phases*): inventory and
+survival mechanics (hunger, temperature), entities/mobs, combat, progression,
+and all skill systems (mining cave-ins, tree felling). Also deferred:
+multiplayer/networking, modding API, audio, and the full LOD octree. They are
+on the roadmap; their absence is deliberate, not an oversight. A phase-1
+milestone may need a sliver of gameplay to be checked (milestone 20's
+prospecting needs tools); its spec says so and asks the owner first. Do not add speculative hooks for them
 beyond what the invariants above already require.
 The owner's ideas for all of them, and a proposed order, are recorded in
 `docs/vision.md`; that file is a record of intent, not permission to build.
 
 ## Current status
 
+*Rewritten in the documentation pass of 2026-12-08. Update it at the end of
+every working session, and keep it a status, not a diary: what happened
+belongs in the milestone's retrospective.*
+
+- **Phase 1, the world** (see *Two phases*). Done: terrain to walking
+  scale (M10), the horizon (M11), climate and biomes (M13), rivers and
+  lakes (M14), landforms by climate (M15), and the tectonic framework and
+  bedrock (M16, built). Ahead: the rest of geology, then block shapes and
+  slopes, vegetation, and world-creation settings. The order is in
+  `docs/vision.md` §9. Phase 2, the game, starts after that.
 - **Active milestone:** 16 — Tectonics & Bedrock
   (`docs/milestones/16-tectonics-and-bedrock.md`; design `docs/geology.md`).
-  Tasks 1–2 (the framework, terrain placed by it) and 2b (polish) are
-  built. **Task 2c, translucent ice, is built (2026-12-08, ADR-0027
-  proposed):** ice passes light dimmed (a `filter` of 3), is drawn
-  translucent near and far, and the far view keeps the seabed under
-  frozen water; no generator change. **Task 3 is built (2026-12-08,
-  ADR-0028 proposed):** `vox_worldgen::geology` — provinces, ages, the
-  datum and every column's units; `geology_map` and `cross_section`; the
-  32 rocks in the registry. **Task 4 is built (2026-12-08,
-  `GENERATOR_VERSION` 26):** every block that was stone is its column's
-  bed (strata cached per chunk column with the ground); buried chunks of
-  several rocks are known opaque from their palette, so the mesher's
-  hidden-chunk shortcut and the lighting's dark fast path take them.
-  **Task 5 is built (2026-12-08, `GENERATOR_VERSION` 27):** soil on
-  the true bed, bands only on clastic beds, inselbergs and tors granite
-  through, till and loess, and the LOD's cliffs banded by their beds.
-  **Task 6 is built (2026-12-08):** every biome and every landform in
-  every world on version 27, gallery `task5-*`, and the retrospective
-  drafted at the end of the spec. **Next: the owner's walk and bench of
-  version 27**, then the retrospective and ADRs 0025, 0027 and 0028
-  accepted; milestone 17 (intrusions, metamorphism, volcanoes) after.
-  No low-end machine exists yet — M12's spec says how to judge low-end
-  performance by proxy.
-- **Last completed milestone:** 15 — Landforms by Climate (2026-12-07);
-  retrospective at the end of `docs/milestones/15-landforms-by-climate.md`,
-  catalogue `docs/landforms.md`, gallery `docs/gallery/m15/`, ADR-0026
-  accepted, generator version 25, close bench
-  `docs/bench/bench-1796686197.md`. Dune seas, mesas, buttes and benches,
-  canyons, U-troughs, fjords, cirques, moraines and drumlins, inselbergs
-  and tors, dissected hills; inner valleys for rivers (closed basins
-  19.3%); small streams bent to the ground; bare rock on cliffs; LOD
-  skirts to a cliff's foot. Closed after the owner's flight of version 22
-  and its fixes (23–25). Carried: translucent ice, rare plateau canyons,
-  streams across slopes, ocean streaming per chunk +19%.
-- Milestone 14 — Rivers, Lakes & Valleys (2026-11-03);
-  retrospective at the end of `docs/milestones/14-rivers-lakes-and-valleys.md`,
-  gallery `docs/gallery/m14/`, ADRs 0019 (drainage and erosion) and 0020
-  (water above sea level) accepted. Stage-1 drainage with closed basins by
-  water budget and stream-power valleys, cached in the world folder
-  (`drainage.cache`, format 4); rivers of four kinds with long profiles,
-  waterfalls, lakes, salt flats, floodplains, wetlands, deltas, oxbows,
-  ponds; nine water biomes (32 in all); flowing water in the shader; LOD
-  water at its own levels. Closed after three owner flights in place of the
-  walk (`GENERATOR_VERSION` 5–8 fixed what they found). Carried: closed
-  basins ~29%, shallow large-river valleys, distant
-  rivers as ribbons, reservoirs with the water simulation.
-- **Starting a new session:** clone fresh, confirm `git log` matches the
-  commits the checklist names as done, run the headless tests (expect
-  vox-core 311, vox-mesh 76, vox-worldgen 147, vox-render 21, vox-app 20
-  passing (288, 72 and 11 before the 2026-11 audit; worldgen was 81
-  before the tectonic framework and 103 before M15's landforms), plus the ignored
-  `every_biome_in_every_world` and `biome_survey`, run in release), then
-  start the first unchecked item.
-- **Code audit, 2026-11-09:** `docs/notes/code-audit-2026-11.md` — what was
-  measured, what was fixed (generation 3× cheaper per column, relight 2×,
-  the frame no longer queued behind background jobs, autosave), and what
-  is open. The open work is `docs/plans/engineering-backlog.md`, as
-  packages with an order; they are proposals until the owner picks them.
-  **Done since:** A1 (the world pipeline is `session.rs`, with six system
-  tests) and D1 (ADR-0021 accepted; one edit path). Still the owner's to
-  decide: D2 (world versions). D3 (block names in saves) is done
-  (ADR-0024).
-- **Geology is designed and agreed, not built (2026-11-10):** `docs/geology.md` — the checklist a geologist would test the
-  world against, the plate-framework decision, provinces, six ages, strata
-  in structural coordinates, the rock catalogue, caves, mineral systems,
-  and the five milestones it becomes — and the draft spec for the first,
-  `docs/milestones/16-tectonics-and-bedrock.md`. The owner answered all
-  of its questions (§16): the terrain gets a plate framework (ADR-0025,
-  proposed: terranes at walking scale, plates at world scale, replacing
-  the noise *gates* and keeping ADR-0010's shapes); caves only where
-  Earth has them; a floor of heat and plastic rock instead of bedrock;
-  every tunable a per-world option. **The order of work is his
-  (2026-11-10): milestone 16's tasks 1–2 (the framework, then terrain
-  placed by it) FIRST, then M15's tasks 2–6, then the rest of milestone
-  16** — so landforms are tuned once, on the terrain they ship on.
-  **Milestone 16 task 1 is done (2026-11-11):** the tectonic framework,
-  `vox_worldgen::tectonics` (`Generator::tectonics()`) — terranes,
-  plates, continents grown from cratons, every boundary's kind, the
-  `continentalness` and `belt` fields — with fifteen tests and four
-  tools (`tectonics_map`, `tectonics_survey`, `belt_jump_scan`,
-  `tectonics_cost`); map in `docs/gallery/m16/`. **Task 2 is built
-  (2026-11-11): `GENERATOR_VERSION` 9, terrain placed by the framework**
-  (continents from crust, ranges on belts, trenches, ocean ridges,
-  rifts), at version 8's chunk-generation cost; ADR-0010's guard and
-  every M13–M15 test and survey pass. ADR-0025's *As built: task 2* has
-  the numbers and three things for the owner to judge (narrow shelves,
-  smaller landmasses, rhombic basins). **The owner flew version 9
-  (2026-11-11); the polish he asked for after it is done as
-  `GENERATOR_VERSION` 10** (milestone 16 spec, task 2b): dry strips across
-  ponds, seabeds fining outward, rough coasts alternating rock and beach,
-  the LOD's slopes as bright as full resolution's, water darkening with
-  depth. Small streams that follow the ground went to M15 (task 5);
-  coastal landforms are proposed for M15's catalogue. Version 10's polish
-  is carried into versions 18–25 by the M15 merge (2026-11-14). M15 closed
-  on version 25 (2026-12-07); milestone 16 resumes with task 2c.
-- **Open decision records (2026-11-11):** ADR-0022 (relight and mesh off
-  the frame — proposed; **its gate is met** by the owner's bench: the two
-  passes hold the frame thread ~320 ms of every sprinting second and the
-  1% low is 72–77 fps against a median near 800 — worth building, not
-  urgent, and *when* is the owner's to choose); ADR-0023
-  (landform processes) is superseded by ADR-0026 (landforms as height
-  layers — proposed, built as M15 tasks 1–4); ADR-0024 (block
-  names in saves) is accepted and built; ADR-0025 (the tectonic
-  framework) is proposed and built (tasks 1–2), to be accepted after the
-  owner's flight and bench on version 9.
+  **Every task is built** (2026-12-08, `GENERATOR_VERSION` 27): the plate
+  framework and terrain placed by it (tasks 1–2b); translucent ice (2c,
+  ADR-0027); provinces, ages and strata (3, ADR-0028); every block that
+  was stone is its column's bed (4); soil on the bed, bands only on
+  clastic beds, granite inselbergs, till and loess, the LOD's cliffs
+  banded by their beds (5); every biome and landform in every world (6).
+  The retrospective is drafted at the end of the spec.
+- **Waiting on the owner, in order:**
+  1. Merge the session branch to `main`. `origin/main` is at `eaf76d4`
+     (version 18, mid-M15); the branch `ccr-4e0fb60e-vyha9f` holds the
+     rest of M15 and all of M16.
+  2. The walk and `--bench` of version 27; the spec's draft retrospective
+     lists what to look at.
+  3. Accept or amend ADRs 0025 (the tectonic framework; it asks him about
+     narrow shelves and smaller landmasses), 0027 (translucent ice) and
+     0028 (geology), and close M16.
+  4. Tag the releases still missing: `v0.12.0-m12`, `v0.15.0-m15`, then
+     `v0.16.0-m16` (`docs/releases.md`).
+  
+  Then milestone 17, *Fire and Pressure* (intrusions, metamorphism,
+  volcanoes; `docs/geology.md` §15). Its spec comes first.
+- **Open decision records:** ADR-0022 (relight and mesh off the frame) is
+  proposed and its gate is met: the passes hold the frame thread ~320 ms
+  of every sprinting second, and the 1% low is 72–77 fps against a median
+  near 800. It is worth building but not urgent, and *when* is the
+  owner's call. ADRs 0025, 0027 and 0028 are proposed, for M16's close.
+  ADR-0023 is superseded by ADR-0026. Every other ADR is accepted.
+- **Engineering backlog:** `docs/plans/engineering-backlog.md`, from the
+  2026-11-09 code audit (`docs/notes/code-audit-2026-11.md`). Its
+  packages are proposals until the owner picks them. Done: A1 (the world
+  pipeline is `session.rs`), D1 (ADR-0021), D3 (ADR-0024). Still the
+  owner's to decide: D2 (what happens to a world when the generator
+  changes).
+- **Low-end performance is unmeasured.** No low-end machine exists yet;
+  M12's spec says how to judge it by proxy. Pillar 1 needs this before
+  phase 2.
+- **Starting a new session:** clone fresh, confirm `git log` (and any
+  unmerged session branch) holds the commits this section names, and run
+  the tests. Expect vox-core 311, vox-mesh 76, vox-worldgen 147,
+  vox-render 21 and vox-app 20 passing. The ignored
+  `every_biome_in_every_world` and `every_landform_in_every_world` run in
+  release, about 12 minutes together. Then start the first unchecked item.
 - **Instruments (from M11):** the P key logs a `VIEW` line (exact position,
   angles, window, settings) and a `hole_census` — the frame re-rendered six
   ways on the player's GPU with pinholes counted per variant. In the cloud
-  container `apt-get install mesa-vulkan-drivers` (after `apt-get update`)
-  gives lavapipe, and `Renderer::new_headless` + the ignored
-  `specks_scratch::specks` test render real frames there (env vars take a
-  `VIEW` line; `SPECK_FULLRES=1` adds full resolution).
+  container lavapipe (above) with `Renderer::new_headless` and the ignored
+  `specks_scratch::specks` test renders real frames (env vars take a
+  `VIEW` line; `SPECK_FULLRES=1` adds full resolution). Worldgen tools
+  (`world_map`, `geology_map`, `cross_section`, `tectonics_map`, the
+  surveys) are listed in each milestone spec.
 - **Performance numbers come from `cargo run -p vox-app -- --bench`** (from
   M11): a fixed script over land and ocean at 6 and 8 LOD levels that writes
   `bench/bench-<time>.md` and quits. Compare runs from it, not hand-timed
@@ -434,73 +387,30 @@ The owner's ideas for all of them, and a proposed order, are recorded in
   `bench/world-v<generator version>`, never the player's `world/`. `bench/`
   is git-ignored: copy a report worth keeping to `docs/bench/` and commit
   it there.
-- **Roadmap after M12:** 13 — Climate & Biomes (spec not yet written; start
-  from `docs/vision.md` §10's lessons on biomes and terrain shape). The
-  longer-range order, and the owner's ideas for the whole game, are in
-  `docs/vision.md` — ideas and a proposed order, not decisions; each becomes a
-  milestone spec and ADRs before anything is built.
 - **Numbering:** milestones (`M10`, `M11`…) and ADRs (`ADR-0010`, `ADR-0011`…)
   are separate counters. ADRs number decisions in the order they are made;
   milestones number work in the order it is built. Matching numbers are
   coincidence — ADR-0011 (transparency) belongs to milestone M10.
-- Milestone 13 — Climate & Biomes (2026-11-01);
-  retrospective at the end of `docs/milestones/13-climate-and-biomes.md`,
-  catalogue `docs/biomes.md`, gallery `docs/gallery/m13/`. Stage-1 climate
-  (ADR-0017: winds, rain shadows, exaggerated lapse rate, deterministic
-  maths, built at world load); 23 biomes classified from climate and
-  terrain (`Generator::column`); 13 new ground blocks with per-biome
-  profiles, sea ice, badlands strata (`GENERATOR_VERSION` 3); the LOD wears
-  each biome's ground and grass is tinted from the climate map near and far
-  (ADR-0018); every biome in every legal world size. Tools: `world_map`,
-  `biome_survey`, `every_biome_in_every_world`, `SPECK_LIT`. Carried: the
-  far-horizon LOD pinholes (reproduced at the owner's M13 view), water
-  absorbing with depth, seasons.
-- Milestone 12 — Performance Pass (2026-11-01);
-  retrospective with numbers at the end of
-  `docs/milestones/12-performance-pass.md`. Meshing −88% CPU per chunk in
-  game (uniform chunks sweep only their boundary, a bitwise face prefilter,
-  the snapshot filled by rows, air and hidden uniform chunks skip it);
-  sprint fps ~115 → ~740 and the sprint backlog ~1 040 → ~200; LOD as true
-  triangles (no zero-area padding, −20% triangles, −28% GPU memory at 8
-  levels); draw calls measured (~0.7 ms encode at 8 levels) and batching
-  deferred. Carried into M13: relight is now the larger streaming cost
-  (~180 ms/s, its M11→M12 doubling unexplained); encode on a weak CPU;
-  modest defaults. Benchmarks so far are dev builds (`opt-level = 1`).
-- **Milestone 11 — The Horizon** (2026-10-31); retrospective
-  with numbers at the end of `docs/milestones/11-the-horizon.md`. Shipped:
-  relight back under M10's cost (task 0); per-level ring centring (ADR-0014)
-  and eight levels to 64 km; flat-cell LOD merging; Earth curvature and
-  horizon culling (ADR-0015); aerial perspective (ADR-0016); `--bench`; the
-  headless renderer and the hole census. The white specks were T-junctions in
-  the full-resolution greedy mesh (`emit_sealed_rect`); census 84 → 2.
-- Milestone 10 — Terrain & the Deep Vertical
-  (2026-10-01); retrospective with numbers at the end of
-  `docs/milestones/10-terrain-and-deep-vertical.md`. Shipped: the elevation
-  field tuned to walking time (ADR-0010); surface- and camera-following
-  streaming over a ~20 000-block vertical; the torus with per-world size and
-  generator version in `world.meta` (ADR-0012); transparency and water with
-  LOD seabed under a translucent sea (ADR-0011); `f64` world positions;
-  heightmap pruning; the saved LOD edit overlay; the sparse LOD sampler;
-  reversed-Z (ADR-0013). Criterion 8 **partly met**: backlog peaks 410 and
-  drains as in M09, but sprint-fly median fell ~180 → ~130 fps with relight
-  ~2× M09's — carried into M11 as task 0.
-- Milestone 09 — LOD Levels & Streaming Quality (2026-08-25);
-  retrospective at the end of `docs/milestones/09-lod-octree-streaming.md`.
-  Nearest-first streaming queues and the first-light gate; multi-level
-  `LodRing`; heightfield LOD; fog; the ESC settings menu; geomorph (ADR-0009);
-  `EditedColumns`; LOD node retirement.
-- Milestone 08 — Single-Level LOD (2026-07-09); retrospective at the end of
-  `docs/milestones/08-lod-single-level.md`.
-- Milestone 07 — Day/Night Cycle (2026-07-06); retrospective at the end of
-  `docs/milestones/07-day-night.md`.
-- Completed milestones have retrospectives in `docs/milestones/`.
-- Milestones 02 (Infinite World, 2026-06-14) and 03 are complete; see their
-  retrospectives in `docs/milestones/`.
-- Update this section at the end of every working session.
 - **Releases:** each completed milestone is tagged and published so every
   version stays playable — see `docs/releases.md` for the scheme, the
   retroactive tag commands, and the release checklist (tag, build, attach the
   binary, capture gallery media, note the fresh-world requirement).
+- **Completed milestones.** Each has a retrospective at the end of its spec
+  in `docs/milestones/`, with numbers, and a gallery in `docs/gallery/`.
+  What each one carried forward is listed there.
+
+  | # | Milestone | Closed | Generator | Key ADRs |
+  |---|---|---|---|---|
+  | 15 | Landforms by Climate | 2026-12-07 | 25 | 0026 |
+  | 14 | Rivers, Lakes & Valleys | 2026-11-03 | 8 | 0019, 0020 |
+  | 13 | Climate & Biomes | 2026-11-01 | 3 | 0017, 0018 |
+  | 12 | Performance Pass | 2026-11-01 | — | — |
+  | 11 | The Horizon | 2026-10-31 | — | 0014, 0015, 0016 |
+  | 10 | Terrain & the Deep Vertical | 2026-10-01 | 1 | 0010–0013 |
+  | 09 | LOD Levels & Streaming Quality | 2026-08-25 | — | 0009 |
+  | 08 | Single-Level LOD | 2026-07-09 | — | 0008 |
+  | 00–07 | Spinning chunk to day/night | to 2026-07-06 | — | 0001–0007 |
+
 ## Lighting & streaming invariants (added post-M05 — do not violate)
 
 These encode the root causes of the M05 sealed-cave daylight saga. Each one

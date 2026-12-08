@@ -6,9 +6,10 @@
   the framework, `vox_worldgen::tectonics`, and since generator version
   9 the terrain placed by it — corrected by the building in both tasks;
   see *As built* and *As built: task 2* at the end. ADR-0010's guard
-  tests pass. **To be accepted after the owner's flight and `--bench` on
-  version 9**, and his answer to the two questions task 2 leaves open
-  (narrower shelves; smaller landmasses). On acceptance it
+  tests pass. **To be accepted with milestone 16's retrospective**, after
+  the owner's walk and `--bench` of the version that closes it (27 as of
+  2026-12-08; he flew version 9 on 2026-11-11), and his answer to the two
+  questions task 2 leaves open (narrower shelves; smaller landmasses). On acceptance it
   supersedes the *placement* of ADR-0010's continents, mountain belts and
   trenches; ADR-0010's scale — its wavelengths, amplitudes and the
   walking-time table — stands unchanged and is this ADR's hardest

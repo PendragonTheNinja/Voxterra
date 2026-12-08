@@ -16,6 +16,37 @@ view** (an opinion, open to disagreement).
 
 ---
 
+## Two phases (Nathan, 2026-12-08, his words lightly edited)
+
+> "This is kind of starting off as a test to actually create a realistic
+> world generation compared to how actual physics and geology and topology
+> and what not works in our real world. Ideally somebody from those fields
+> who really has a lot of expertise in those fields could play this game
+> and see and appreciate the work that went into making it realistic. Then
+> once we have that mostly down and finished, even if it's not 100%
+> perfect, and can still be adjusted over time, we can then start making it
+> into a real game based in this amazingly generated world."
+
+**Phase 1, the world:** worldgen good enough that an expert in geology,
+geomorphology, hydrology or climate would recognise its processes, and
+would walk it with pleasure. **Phase 2, the game:** everything below that
+is not world generation, built in the world phase 1 made. Gameplay starts
+when the *major* worldgen systems are mostly done, not when they are
+perfect. They stay adjustable afterwards. This is now in CLAUDE.md's
+*What this project is*.
+
+**Claude's view.** This is a clear test for phase 1: every milestone can
+ask *what would a geologist (or hydrologist) say on walking this?*, and
+`docs/geology.md` §2 already writes that checklist for rock. One risk
+to watch: "mostly done" must stay a bounded list (§9), or phase 1 can
+run forever. Two things are best not deferred to phase 2. Low-end
+performance (pillar 1) should be measured before the world is finished,
+because every phase-1 system adds generation cost. And a sliver of
+gameplay may be needed to check phase-1 work: milestone 20's prospecting
+loop needs tools.
+
+---
+
 ## The game, in one paragraph
 
 A genuinely realistic Earth in voxel form — real geology, real climate, real
@@ -287,25 +318,39 @@ in a versioned settings file — so a world always reopens the way it was made.
 ## 9. Proposed order
 
 Claude's recommendation for getting the world generator to look realistic and
-natural, then on to the game. Each step needs the one before it.
+natural, then on to the game. Each step needs the one before it. Updated
+2026-12-08 with what is done and the two phases above.
 
-| # | Step | Why here |
+**Phase 1 — the world**
+
+| # | Step | State |
 |---|---|---|
-| M11 | **The Horizon** (spec written), with task 0 (why relighting doubled) and wavelength-dependent atmosphere (1.5) | Long views make every later worldgen step visible from tens of kilometres away |
-| — | **HUD basics** (section 7): hotbar, held block, hide HUD | Small; improves every play-test after it. Could slot in before or after Climate |
-| — | **Biome catalogue** — a design document, no code | The list must be fixed before climate is built to produce it (1.1) |
-| M12 | **Performance Pass** (spec written 2026-10-31) — meshing under streaming, LOD without zero-area triangles, draw calls | M11's benchmark: sprint is meshing-bound and its backlog never drains; cheaper now than after biomes add load |
-| M13 | **Climate & Biomes** — temperature, precipitation, rain shadow, Köppen classes, surface materials, the size-scaling guarantee (and §10's lessons on biomes and terrain shape) | Needs mountains (M10) to cast rain shadows |
-| M14, M15 | **Hydrology & erosion** (M14, done 2026-11-03) — drainage, rivers with current, lakes above sea level, valleys; **landforms shaped by each climate** (M15, spec drafted 2026-11-03) (mesas, canyons and dunes where dry, rounded dissected hills where wet, U-valleys, fjords and horns under ice) | Needs precipitation; a river must know its upstream. The owner (2026-11-01): biomes must differ in the shape of the land, not just its colour — this is where they do |
-| — | **Geology** — strata, caves, ores | Placer gold needs rivers; ores need the rock types |
+| M10 | **Terrain & the Deep Vertical**: elevation tuned to walking time, the torus, water | Done 2026-10-01 |
+| M11 | **The Horizon**: eight LOD levels to 64 km, curvature, aerial perspective | Done 2026-10-31 |
+| M12 | **Performance Pass**: meshing under streaming, LOD triangles | Done 2026-11-01 |
+| M13 | **Climate & Biomes**: winds, rain shadows, 23 biomes from climate | Done 2026-11-01 |
+| M14 | **Rivers, Lakes & Valleys**: drainage, closed basins, rivers of four kinds | Done 2026-11-03 |
+| M15 | **Landforms by Climate**: dunes, mesas, canyons, glacial troughs, fjords, inselbergs | Done 2026-12-07 |
+| M16 | **Tectonics & Bedrock**: plates, terranes, provinces, six ages, 32 rocks in the chunks | Built 2026-12-08; the owner's walk closes it |
+| 17 | **Fire and Pressure**: intrusions, metamorphism, volcanoes, hot springs (`docs/geology.md` §15) | Next |
+| 18 | **Rock Shapes the Land**: rock resistance in erosion, karst | After 17 |
+| 19 | **Caves and Groundwater**: solution caves, lava tubes, springs; the 3D pass (§10.1) | After 18 |
+| 20 | **Mineral Systems**: ores where geology puts them, the prospecting loop | After 17 and 19; needs tools from phase 2 |
 | — | **Block shapes & natural slopes** (1.4) | Needs final surface materials; touches meshing, lighting, collision once |
-| — | **Vegetation** — trees and plants per biome | Needs biomes and surfaces; trees on slopes need shapes |
-| — | **World-creation settings** (1.2) | Once the systems with knobs exist |
-| — | Then the game: inventory and survival basics; entities (`vox-sim`); creatures (5); combat (6); progression (3); magic (4); dynamic water (1.3); chisels (2) | Gameplay waits for the world it happens in |
+| — | **Vegetation**: trees and plants per biome | Needs biomes and surfaces; trees on slopes need shapes |
+| — | **World-creation settings** (1.2) | Once the systems with knobs exist; geology's tunables are built as options already |
 
-Milestone numbers after M13 are left blank deliberately; they are assigned when
-each spec is written. The game-era ordering is the loosest part of this table
-and should be revisited once the world generator is complete.
+Small steps that can slot in anywhere: **HUD basics** (section 7), and the
+low-end performance measurement that pillar 1 needs before phase 2. Coastal
+landforms and seasons are open ideas from M15 and M13.
+
+**Phase 2 — the game:** inventory and survival basics; entities (`vox-sim`);
+creatures (5); combat (6); progression (3); magic (4); dynamic water (1.3);
+chisels (2). Gameplay waits for the world it happens in.
+
+Milestone numbers are assigned when each spec is written; 17–20 are
+geology's proposal and may move. Phase 2's ordering is the loosest part
+of this plan and should be revisited when phase 1 is mostly done.
 
 ---
 
