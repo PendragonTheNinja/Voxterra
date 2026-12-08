@@ -118,7 +118,7 @@ const BELT_CREST: f64 = 0.5;
 /// How far onto the overriding plate an arc's range is centred, as a
 /// share of the belt's half-width: the trench is offshore, the mountains
 /// set back from it.
-const ARC_SETBACK: f64 = 0.35;
+pub const ARC_SETBACK: f64 = 0.35;
 /// How far either side of a coast [`Tectonics::continentalness`] runs
 /// before it is clamped, blocks. The coastal profile — lowland, shelf,
 /// slope — is a blend about 4 200 blocks wide in today's terrain, two
@@ -469,6 +469,19 @@ impl Column<'_> {
             ((far.sqrt() - near) * 0.5).min(COAST_REACH)
         };
         if land <= sea { inland } else { -inland }
+    }
+
+    /// The terrane the column is in: the nearest seed's, the lower index
+    /// on a tie (as the search breaks ties).
+    pub fn terrane(&self) -> u32 {
+        let kept = self.kept;
+        let mut best = 0;
+        for k in 1..kept.count {
+            if (kept.d2[k], kept.terrane[k]) < (kept.d2[best], kept.terrane[best]) {
+                best = k;
+            }
+        }
+        kept.terrane[best]
     }
 
     /// See [`Tectonics::belt`].

@@ -169,6 +169,7 @@ caves, ore, or rock's effect on erosion (milestones 17–20).
    water (ADR-0027). No generator change. **Built 2026-12-08** — see
    ADR-0027's *As built*; before/after in `docs/gallery/m16/ice-2c-*`.
 3. **Provinces and ages**; the bedrock map; the cross-section tool.
+   **Built 2026-12-08** (ADR-0028, proposed) — see *Task 3 as built*.
 4. **Strata in the chunks**: datum, structure, units; the engine's
    hidden-opaque-chunk shortcut; the bench.
 5. **The surface**: soil profiles over real rock (M13's "stone beneath"
@@ -262,6 +263,45 @@ version 8's cost, world creation ~10–15% dearer (6.6–7.4 s). The
 continent sizes; ranges — cordilleras on arcs and collisions, worn
 massifs on old welds; trenches and ridges from the air; a rift valley;
 an enclosed basin (rhombic, filled flat, `docs/gallery/m16/task2-basin-close-up.jpg`).
+
+## Task 3 as built (2026-12-08)
+
+`vox_worldgen::geology` (ADR-0028): every column's province and its
+units, youngest first, down to the floor's plastic rock. Nothing in the
+chunks reads it yet; task 4 lays it there. The 32 rocks of ADR-0028 §6
+are in the registry (keys after M14's), with tiles, and are not yet
+generated.
+
+- **Provinces** from the framework's boundaries, as smooth weights; the
+  province is the strongest (ADR-0028 §1). All fifteen in the default
+  world; the smallest has a shield, a platform, a passive margin, ocean
+  floor and an active margin (`provinces_in_every_world`).
+- **Ages and sequences** per continent: a Rhexian sequence, two to four
+  Thalassian cycles (humid ones with coal, arid ones with salt), a
+  Ferrian one. Fossil-bearing beds by age and setting.
+- **The datum** is the envelope of the base terrain on a 1 024-block
+  lattice, blended by a cubic B-spline; folds in fold belts, fault blocks
+  in rifts, a bowl in basins, a gentle dip elsewhere.
+- **The floor** hangs 600–1 400 below the lowest ground near the
+  column — measured from the highest, it cut the deepest valleys under
+  arcs.
+- **Instruments:** `geology_map` (provinces, bedrock at the ground, the
+  shares) and `cross_section` (`XS="x0,z0,x1,z1"`), both in `map.rs`;
+  the readout's `VIEW` and telemetry lines name the province and the
+  bedrock under the soil with its age.
+- **Tests** (eleven): superposition, the floor, rocks in their settings
+  (banded iron and stromatolites no younger than Ferrian; fossils no
+  older than Thalassian; coal only in swamps; serpentinite only in
+  sutures; andesite only over a subducting plate), lateral continuity,
+  folds where the stress is, nonconformities under platforms, bare
+  shields, strata as units, determinism on every lap, every province.
+- **Shares, default world**: land outcrop 76% sedimentary, 15%
+  metamorphic, 4% plutonic, 4% volcanic; the smallest world 57%
+  sedimentary. Earth's is about two-thirds. Shields 3.6% of the world
+  (cratons are 12.5% of its continental crust, and most border today's
+  belts, so the Ferrian belts round them count as shield too).
+
+Gallery: `task3-provinces-bedrock-*`, `task3-sections-*`.
 
 ## Non-goals
 

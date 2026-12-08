@@ -22,6 +22,7 @@ pub mod biome;
 pub mod climate;
 pub mod drainage;
 pub mod elevation;
+pub mod geology;
 pub mod landform;
 #[cfg(test)]
 mod map;
@@ -76,6 +77,8 @@ pub struct Generator {
     elevation: Elevation,
     climate: Arc<OnceLock<ClimateMap>>,
     process_map: Arc<OnceLock<ProcessMap>>,
+    /// Provinces and strata (milestone 16, ADR-0028), built on first use.
+    geology: Arc<OnceLock<geology::Geology>>,
     drainage: Arc<OnceLock<DrainageMap>>,
     dunes: Dunes,
     mesas: Mesas,
@@ -454,6 +457,7 @@ impl Generator {
             elevation: Elevation::new(seed, shape),
             climate: Arc::new(OnceLock::new()),
             process_map: Arc::new(OnceLock::new()),
+            geology: Arc::new(OnceLock::new()),
             drainage: Arc::new(OnceLock::new()),
             dunes: Dunes::new(shape),
             mesas: Mesas::new(shape),
@@ -472,6 +476,23 @@ impl Generator {
     /// and rifts are placed by it (`Elevation`).
     pub fn tectonics(&self) -> &tectonics::Tectonics {
         self.elevation.tectonics()
+    }
+
+    /// The world's geology (milestone 16, ADR-0028): every column's
+    /// province and the units under it.
+    pub fn geology(&self) -> &geology::Geology {
+        self.geology
+            .get_or_init(|| geology::Geology::new(self.seed, self.shape, self.tectonics()))
+    }
+
+    /// The province a column is in (`docs/geology.md` §6).
+    pub fn province(&self, wx: i64, wz: i64) -> geology::Province {
+        self.geology().province(&self.elevation, wx, wz)
+    }
+
+    /// Every unit under a column, youngest first, to the floor.
+    pub fn units(&self, wx: i64, wz: i64) -> geology::Units {
+        self.geology().units(&self.elevation, wx, wz)
     }
 
     /// The ground of chunk column `(cx, cz)`, from the cache or computed

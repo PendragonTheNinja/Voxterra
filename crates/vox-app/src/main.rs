@@ -1021,6 +1021,8 @@ impl App {
     /// biome, mean annual temperature at the ground, annual precipitation
     /// and latitude — `docs/biomes.md`'s terms, for play-testing climate.
     /// The seed's column, not edits: a dug pit reads as the ground it was.
+    /// With the geological province and the bedrock under the soil there,
+    /// and its age (milestone 16, criterion 2).
     fn place_readout(&self) -> String {
         let (x, z) = (
             self.camera.position.x.floor() as i64,
@@ -1032,12 +1034,17 @@ impl App {
             .generator
             .landform(x, z)
             .map_or(String::new(), |l| format!(", {l}"));
+        let units = self.session.generator.units(x, z);
+        let bedrock = units.at(c.surface.height);
         format!(
-            "{}{landform} {:.0}C {:.0}mm lat {:.1}",
+            "{}{landform} {:.0}C {:.0}mm lat {:.1} | {}, {} ({:?})",
             c.biome.name(),
             c.temperature,
             c.precipitation,
-            self.session.store.shape().latitude_degrees(z)
+            self.session.store.shape().latitude_degrees(z),
+            units.province.name(),
+            self.session.registry.get(bedrock.rock).name,
+            bedrock.age
         )
     }
 

@@ -320,9 +320,11 @@ The owner's ideas for all of them, and a proposed order, are recorded in
   built. **Task 2c, translucent ice, is built (2026-12-08, ADR-0027
   proposed):** ice passes light dimmed (a `filter` of 3), is drawn
   translucent near and far, and the far view keeps the seabed under
-  frozen water; no generator change. **Next (owner, 2026-12-07): tasks
-  3–6** (provinces and ages, strata in the chunks, the surface over real
-  rock, the walk).
+  frozen water; no generator change. **Task 3 is built (2026-12-08,
+  ADR-0028 proposed):** `vox_worldgen::geology` — provinces, ages, the
+  datum and every column's units; `geology_map` and `cross_section`; the
+  32 rocks in the registry, not yet generated. **Next: tasks 4–6**
+  (strata in the chunks, the surface over real rock, the walk).
   No low-end machine exists yet — M12's spec says how to judge low-end
   performance by proxy.
 - **Last completed milestone:** 15 — Landforms by Climate (2026-12-07);
@@ -350,7 +352,7 @@ The owner's ideas for all of them, and a proposed order, are recorded in
   rivers as ribbons, reservoirs with the water simulation.
 - **Starting a new session:** clone fresh, confirm `git log` matches the
   commits the checklist names as done, run the headless tests (expect
-  vox-core 310, vox-mesh 74, vox-worldgen 131, vox-render 21, vox-app 20
+  vox-core 310, vox-mesh 74, vox-worldgen 142, vox-render 21, vox-app 20
   passing (288, 72 and 11 before the 2026-11 audit; worldgen was 81
   before the tectonic framework and 103 before M15's landforms), plus the ignored
   `every_biome_in_every_world` and `biome_survey`, run in release), then

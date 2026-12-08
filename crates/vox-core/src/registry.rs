@@ -221,6 +221,40 @@ pub const RIVER_GRAVEL: BlockId = BlockId(24);
 /// Waterlogged, half-rotted plant matter of a bog (M14).
 pub const PEAT: BlockId = BlockId(25);
 
+// --- Milestone 16 (ADR-0028): the first rocks. Keyed where defined. ---
+pub const CONGLOMERATE: BlockId = BlockId(26);
+pub const SILTSTONE: BlockId = BlockId(27);
+pub const SHALE: BlockId = BlockId(28);
+pub const FOSSIL_SHALE: BlockId = BlockId(29);
+pub const LIMESTONE: BlockId = BlockId(30);
+pub const FOSSIL_LIMESTONE: BlockId = BlockId(31);
+pub const DOLOSTONE: BlockId = BlockId(32);
+pub const STROMATOLITE: BlockId = BlockId(33);
+pub const CHALK: BlockId = BlockId(34);
+pub const FOSSIL_CHALK: BlockId = BlockId(35);
+pub const FLINT: BlockId = BlockId(36);
+pub const COAL: BlockId = BlockId(37);
+pub const FOSSIL_COAL: BlockId = BlockId(38);
+pub const ROCK_SALT: BlockId = BlockId(39);
+pub const GYPSUM: BlockId = BlockId(40);
+pub const BANDED_IRON: BlockId = BlockId(41);
+pub const GRANITE: BlockId = BlockId(42);
+pub const GNEISS: BlockId = BlockId(43);
+pub const SCHIST: BlockId = BlockId(44);
+pub const SLATE: BlockId = BlockId(45);
+pub const QUARTZITE: BlockId = BlockId(46);
+pub const MARBLE: BlockId = BlockId(47);
+pub const GREENSTONE: BlockId = BlockId(48);
+pub const BASALT: BlockId = BlockId(49);
+pub const GABBRO: BlockId = BlockId(50);
+pub const PERIDOTITE: BlockId = BlockId(51);
+pub const SERPENTINITE: BlockId = BlockId(52);
+pub const CHERT: BlockId = BlockId(53);
+pub const ANDESITE: BlockId = BlockId(54);
+pub const TILL: BlockId = BlockId(55);
+pub const LOESS: BlockId = BlockId(56);
+pub const PLASTIC_ROCK: BlockId = BlockId(57);
+
 // --- Texture-array layer assignment (one layer per distinct tile). Used by
 // the texture pipeline in task 2; declared here so the registry is the
 // single source of truth. ---
@@ -252,10 +286,42 @@ pub const L_SILT: u32 = 22;
 pub const L_SALT: u32 = 23;
 pub const L_RIVER_GRAVEL: u32 = 24;
 pub const L_PEAT: u32 = 25;
+pub const L_CONGLOMERATE: u32 = 26;
+pub const L_SILTSTONE: u32 = 27;
+pub const L_SHALE: u32 = 28;
+pub const L_FOSSIL_SHALE: u32 = 29;
+pub const L_LIMESTONE: u32 = 30;
+pub const L_FOSSIL_LIMESTONE: u32 = 31;
+pub const L_DOLOSTONE: u32 = 32;
+pub const L_STROMATOLITE: u32 = 33;
+pub const L_CHALK: u32 = 34;
+pub const L_FOSSIL_CHALK: u32 = 35;
+pub const L_FLINT: u32 = 36;
+pub const L_COAL: u32 = 37;
+pub const L_FOSSIL_COAL: u32 = 38;
+pub const L_ROCK_SALT: u32 = 39;
+pub const L_GYPSUM: u32 = 40;
+pub const L_BANDED_IRON: u32 = 41;
+pub const L_GRANITE: u32 = 42;
+pub const L_GNEISS: u32 = 43;
+pub const L_SCHIST: u32 = 44;
+pub const L_SLATE: u32 = 45;
+pub const L_QUARTZITE: u32 = 46;
+pub const L_MARBLE: u32 = 47;
+pub const L_GREENSTONE: u32 = 48;
+pub const L_BASALT: u32 = 49;
+pub const L_GABBRO: u32 = 50;
+pub const L_PERIDOTITE: u32 = 51;
+pub const L_SERPENTINITE: u32 = 52;
+pub const L_CHERT: u32 = 53;
+pub const L_ANDESITE: u32 = 54;
+pub const L_TILL: u32 = 55;
+pub const L_LOESS: u32 = 56;
+pub const L_PLASTIC_ROCK: u32 = 57;
 /// Number of texture-array layers the default registry references. The
 /// renderer builds exactly this many, so a new layer is one change here and
 /// one tile in `vox-render`'s `tile_pixels`.
-pub const DEFAULT_LAYER_COUNT: u32 = 26;
+pub const DEFAULT_LAYER_COUNT: u32 = 58;
 
 /// Block-light level emitted by the lamp block.
 pub const LAMP_EMISSION: u8 = 14;
@@ -295,6 +361,88 @@ pub const M14_BLOCK_KEYS: [&str; 26] = [
     "peat",
 ];
 
+/// The rocks of milestone 16 (ADR-0028), in id order from 26: key, name,
+/// layer and interim colour. Opaque, solid cubes.
+const M16_ROCKS: [(&str, &str, u32, [f32; 3]); 32] = [
+    (
+        "conglomerate",
+        "conglomerate",
+        L_CONGLOMERATE,
+        [0.59, 0.51, 0.43],
+    ),
+    ("siltstone", "siltstone", L_SILTSTONE, [0.59, 0.54, 0.46]),
+    ("shale", "shale", L_SHALE, [0.36, 0.36, 0.38]),
+    (
+        "fossil_shale",
+        "fossil-bearing shale",
+        L_FOSSIL_SHALE,
+        [0.39, 0.38, 0.39],
+    ),
+    ("limestone", "limestone", L_LIMESTONE, [0.69, 0.67, 0.62]),
+    (
+        "fossil_limestone",
+        "fossil-bearing limestone",
+        L_FOSSIL_LIMESTONE,
+        [0.66, 0.64, 0.56],
+    ),
+    ("dolostone", "dolostone", L_DOLOSTONE, [0.72, 0.66, 0.59]),
+    (
+        "stromatolite",
+        "stromatolitic dolostone",
+        L_STROMATOLITE,
+        [0.69, 0.62, 0.54],
+    ),
+    ("chalk", "chalk", L_CHALK, [0.91, 0.90, 0.86]),
+    (
+        "fossil_chalk",
+        "fossil-bearing chalk",
+        L_FOSSIL_CHALK,
+        [0.88, 0.86, 0.81],
+    ),
+    ("flint", "flint", L_FLINT, [0.23, 0.23, 0.26]),
+    ("coal", "coal", L_COAL, [0.13, 0.13, 0.13]),
+    (
+        "fossil_coal",
+        "coal with plant fossils",
+        L_FOSSIL_COAL,
+        [0.18, 0.16, 0.14],
+    ),
+    ("rock_salt", "rock salt", L_ROCK_SALT, [0.86, 0.81, 0.81]),
+    ("gypsum", "gypsum", L_GYPSUM, [0.89, 0.87, 0.83]),
+    (
+        "banded_iron",
+        "banded iron",
+        L_BANDED_IRON,
+        [0.55, 0.27, 0.24],
+    ),
+    ("granite", "granite", L_GRANITE, [0.77, 0.71, 0.67]),
+    ("gneiss", "gneiss", L_GNEISS, [0.55, 0.53, 0.53]),
+    ("schist", "schist", L_SCHIST, [0.47, 0.49, 0.46]),
+    ("slate", "slate", L_SLATE, [0.28, 0.31, 0.35]),
+    ("quartzite", "quartzite", L_QUARTZITE, [0.84, 0.81, 0.78]),
+    ("marble", "marble", L_MARBLE, [0.89, 0.89, 0.89]),
+    ("greenstone", "greenstone", L_GREENSTONE, [0.34, 0.43, 0.35]),
+    ("basalt", "basalt", L_BASALT, [0.23, 0.23, 0.24]),
+    ("gabbro", "gabbro", L_GABBRO, [0.26, 0.27, 0.26]),
+    ("peridotite", "peridotite", L_PERIDOTITE, [0.43, 0.47, 0.29]),
+    (
+        "serpentinite",
+        "serpentinite",
+        L_SERPENTINITE,
+        [0.27, 0.43, 0.33],
+    ),
+    ("chert", "chert", L_CHERT, [0.59, 0.38, 0.32]),
+    ("andesite", "andesite", L_ANDESITE, [0.43, 0.42, 0.43]),
+    ("till", "till", L_TILL, [0.50, 0.46, 0.41]),
+    ("loess", "loess", L_LOESS, [0.77, 0.68, 0.53]),
+    (
+        "plastic_rock",
+        "plastic rock",
+        L_PLASTIC_ROCK,
+        [0.47, 0.20, 0.14],
+    ),
+];
+
 /// Keys that blocks used to have: `(old, current)`. A world saved under the
 /// old key loads as the current block (ADR-0024). A block is never removed
 /// from the game without an entry here naming what replaces it.
@@ -310,7 +458,7 @@ impl BlockRegistry {
     /// Build the default starter registry. Indices are dense and match the
     /// `BlockId` numeric values, so lookup is O(1) indexing.
     pub fn default_set() -> Self {
-        // Order MUST match the BlockId values (0..=25).
+        // Order MUST match the BlockId values (0..=25); M16_ROCKS follow.
         let types = vec![
             BlockType::air(),                                         // 0 AIR
             BlockType::uniform("stone", L_STONE, [0.55, 0.55, 0.58]), // 1
@@ -351,6 +499,12 @@ impl BlockRegistry {
         assert!(types.len() >= M14_BLOCK_KEYS.len());
         for (t, key) in types.iter_mut().zip(M14_BLOCK_KEYS) {
             t.key = key;
+        }
+        for (key, name, layer, color) in M16_ROCKS {
+            types.push(BlockType {
+                key,
+                ..BlockType::uniform(name, layer, color)
+            });
         }
         let registry = Self {
             types,
@@ -555,11 +709,11 @@ mod tests {
         assert_eq!(reg.get(SALT).name, "salt");
         assert_eq!(reg.get(RIVER_GRAVEL).name, "river gravel");
         assert_eq!(reg.get(PEAT).name, "peat");
-        assert_eq!(reg.len(), 26);
+        assert_eq!(reg.len(), 26 + M16_ROCKS.len());
         // Every natural surface is an opaque solid cube (ADR-0011's three
         // properties) but ice, which is solid and translucent (ADR-0027):
         // walked on, unlike water, and passing light dimmed.
-        for id in 9..=25 {
+        for id in (9..=25).chain(26..26 + M16_ROCKS.len() as u16) {
             let b = BlockId(id);
             assert!(reg.is_solid(b) && reg.renders(b), "{id}");
             assert_eq!(reg.is_opaque(b), b != ICE, "{id}");
@@ -662,7 +816,8 @@ mod tests {
         let placeable: Vec<BlockId> = reg.placeable().collect();
         assert!(!placeable.contains(&AIR));
         assert!(placeable.contains(&STONE));
-        assert_eq!(placeable.len(), 24); // stone..lamp, snow..mud (M13), silt..peat (M14)
+        // stone..lamp, snow..mud (M13), silt..peat (M14), the rocks (M16)
+        assert_eq!(placeable.len(), 24 + M16_ROCKS.len());
     }
 
     #[test]

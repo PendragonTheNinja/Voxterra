@@ -1,0 +1,1849 @@
+//! Provinces, ages and strata (milestone 16 tasks 3–4, ADR-0028).
+//!
+//! The rock under every column: which province it is in
+//! (`docs/geology.md` §6), and the units stacked there, each with its rock,
+//! its age (§7) and the environment it was laid down in, from the
+//! youngest at the top to the floor of plastic rock (§5).
+//!
+//! ## How a column is worked out
+//!
+//! 1. **Weights, not labels.** The tectonic framework says what boundaries
+//!    are near the column and how far across each it is
+//!    ([`crate::tectonics::Column::boundaries`]). From them come smooth
+//!    weights in `[0, 1]`: how much of an orogen's core it is, of a fold
+//!    belt, a foreland, a rift, an arc, a passive margin, a basin, a
+//!    shield. The stack is built from the weights, so a foreland's molasse
+//!    thins out toward its edge instead of stopping at a line, and the
+//!    province is only the name of the strongest of them ([`Province`]).
+//! 2. **The datum** ([`Geology::datum`]): where the top of the youngest
+//!    bed lay before erosion. The envelope of the base terrain, on a
+//!    lattice a kilometre apart, blended smoothly — so beds rise over
+//!    ranges and sink under basins, and know nothing of valleys, canyons
+//!    and landforms, which cut into them (§8 step 2). Structure bends it:
+//!    a gentle regional dip, folds in fold belts, tilted fault blocks in
+//!    rifts, a bowl in basins.
+//! 3. **Units down from the datum**, youngest first, each group ordered
+//!    by age, then the basement, then — at the floor — plastic rock.
+//!
+//! Everything is a pure function of the seed and the column, deterministic
+//! on every machine: hashes, value noise, `+ − × ÷` and `floor`, no
+//! trigonometry (the folds use a smoothstep wave).
+
+use std::sync::OnceLock;
+
+use vox_core::registry as r;
+use vox_core::{BlockId, WorldShape};
+
+use crate::elevation::{Elevation, LandformNoise, RIFT_WANDER, mix64};
+use crate::tectonics::{
+    ARC_SETBACK, Age, BELT_HALF_WIDTH, Boundary, COAST_REACH, Convergence, Crust, Tectonics,
+};
+
+/// The geological provinces (`docs/geology.md` §6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Province {
+    Shield,
+    Platform,
+    IntracratonicBasin,
+    PassiveMargin,
+    Rift,
+    ForelandBasin,
+    FoldThrustBelt,
+    OrogenCore,
+    Suture,
+    ContinentalArc,
+    IslandArc,
+    OceanFloor,
+    FloodBasalt,
+    HotspotChain,
+    OldOrogen,
+}
+
+impl Province {
+    pub const ALL: [Province; 15] = [
+        Province::Shield,
+        Province::Platform,
+        Province::IntracratonicBasin,
+        Province::PassiveMargin,
+        Province::Rift,
+        Province::ForelandBasin,
+        Province::FoldThrustBelt,
+        Province::OrogenCore,
+        Province::Suture,
+        Province::ContinentalArc,
+        Province::IslandArc,
+        Province::OceanFloor,
+        Province::FloodBasalt,
+        Province::HotspotChain,
+        Province::OldOrogen,
+    ];
+
+    /// For maps and the readout.
+    pub fn name(self) -> &'static str {
+        match self {
+            Province::Shield => "shield",
+            Province::Platform => "platform",
+            Province::IntracratonicBasin => "intracratonic basin",
+            Province::PassiveMargin => "passive margin",
+            Province::Rift => "rift",
+            Province::ForelandBasin => "foreland basin",
+            Province::FoldThrustBelt => "fold-and-thrust belt",
+            Province::OrogenCore => "orogen core",
+            Province::Suture => "suture",
+            Province::ContinentalArc => "continental arc",
+            Province::IslandArc => "island arc",
+            Province::OceanFloor => "ocean floor",
+            Province::FloodBasalt => "flood basalt",
+            Province::HotspotChain => "hotspot chain",
+            Province::OldOrogen => "old orogen",
+        }
+    }
+}
+
+/// Where a unit was laid down, or how it formed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Env {
+    /// Gneiss, granite, schist: rock that crystallised or recrystallised
+    /// at depth.
+    Crystalline,
+    /// Shallow sea over a continent: sandstone, shale, limestone.
+    Shelf,
+    /// The open ocean: its clay, chalk and chert.
+    DeepSea,
+    /// A coal swamp: humid lowland forest.
+    Swamp,
+    /// Dry land: wind and flash-flood deposits, the redbeds.
+    Desert,
+    /// Rivers and fans: conglomerate, river sandstone.
+    River,
+    /// A lake: dark shale.
+    Lake,
+    /// A drying sea or lake: gypsum, salt.
+    Evaporite,
+    /// Lava.
+    Volcanic,
+    /// The ocean's own crust: basalt, gabbro, the mantle under it.
+    OceanCrust,
+    /// Below the floor (§5): rock that flows.
+    Deep,
+}
+
+/// One unit of a column: what it is, when and where it was made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unit {
+    pub rock: BlockId,
+    pub age: Age,
+    pub env: Env,
+}
+
+/// The most units a column holds, the floor included.
+pub const MAX_UNITS: usize = 28;
+
+/// A column's units, youngest first: unit `i` fills the blocks above
+/// `bottom[i]` up to `bottom[i - 1]` (the first has no top: it continues
+/// up to whatever ground stands above the datum). The last is the floor's
+/// plastic rock, down for ever.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Units {
+    pub province: Province,
+    pub len: usize,
+    pub bottom: [i64; MAX_UNITS],
+    pub unit: [Unit; MAX_UNITS],
+    /// The structural datum at this column, structure included.
+    pub datum: i64,
+}
+
+impl Units {
+    /// The index of the unit at height `wy`.
+    pub fn index_at(&self, wy: i64) -> usize {
+        self.bottom[..self.len]
+            .iter()
+            .position(|&b| wy > b)
+            .unwrap_or(self.len - 1)
+    }
+
+    /// The unit at height `wy`.
+    pub fn at(&self, wy: i64) -> Unit {
+        self.unit[self.index_at(wy)]
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (i64, Unit)> + '_ {
+        self.bottom[..self.len]
+            .iter()
+            .copied()
+            .zip(self.unit[..self.len].iter().copied())
+    }
+}
+
+/// [`Units`] as the chunk generator keeps them: rock only, neighbours of
+/// the same rock merged, heights in `i16` (the world's vertical fits:
+/// `WORLD_Y_*_BLOCKS`). ~100 bytes a column.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Strata {
+    len: u8,
+    bottom: [i16; MAX_UNITS],
+    rock: [BlockId; MAX_UNITS],
+}
+
+impl Strata {
+    pub fn from_units(units: &Units) -> Self {
+        let mut s = Strata {
+            len: 0,
+            bottom: [i16::MIN; MAX_UNITS],
+            rock: [r::AIR; MAX_UNITS],
+        };
+        for (bottom, unit) in units.iter() {
+            let b = bottom.clamp(i16::MIN as i64, i16::MAX as i64) as i16;
+            let n = s.len as usize;
+            if n > 0 && s.rock[n - 1] == unit.rock {
+                s.bottom[n - 1] = b;
+            } else {
+                s.bottom[n] = b;
+                s.rock[n] = unit.rock;
+                s.len += 1;
+            }
+        }
+        s
+    }
+
+    /// The rock at height `wy`, without the flint in chalk
+    /// ([`rock_at`] adds it).
+    pub fn rock(&self, wy: i64) -> BlockId {
+        let n = self.len as usize;
+        for i in 0..n {
+            if wy > i64::from(self.bottom[i]) {
+                return self.rock[i];
+            }
+        }
+        self.rock[n - 1]
+    }
+
+    /// The rock at `lo..=hi` if it is one rock all the way, chalk excepted
+    /// (its flint makes it never uniform).
+    pub fn uniform(&self, lo: i64, hi: i64) -> Option<BlockId> {
+        let rock = self.rock(hi);
+        (rock == self.rock(lo) && rock != r::CHALK && rock != r::FOSSIL_CHALK).then_some(rock)
+    }
+
+    /// Runs of rock from `hi` down to `lo`, inclusive, each as
+    /// `(lowest, highest, rock)`, highest run first.
+    pub fn runs(&self, lo: i64, hi: i64, mut each: impl FnMut(i64, i64, BlockId)) {
+        let mut top = hi;
+        let n = self.len as usize;
+        for i in 0..n {
+            let bottom = if i + 1 == n {
+                i64::MIN
+            } else {
+                i64::from(self.bottom[i])
+            };
+            if top <= bottom {
+                continue;
+            }
+            let low = (bottom + 1).max(lo);
+            if low <= top {
+                each(low, top, self.rock[i]);
+            }
+            top = bottom;
+            if top < lo {
+                break;
+            }
+        }
+    }
+}
+
+/// The rock at a block of a column: its unit's, and in chalk the flint
+/// nodules that lie in bands along its bedding (`docs/geology.md` §9),
+/// sparse, one block each.
+pub fn rock_at(strata: &Strata, x: i64, wy: i64, z: i64) -> BlockId {
+    let rock = strata.rock(wy);
+    if (rock == r::CHALK || rock == r::FOSSIL_CHALK) && flint(x, wy, z) {
+        r::FLINT
+    } else {
+        rock
+    }
+}
+
+/// Whether a block of chalk holds a flint nodule: every
+/// [`FLINT_BAND`]th level, a few blocks in each 2×2 cell.
+fn flint(x: i64, wy: i64, z: i64) -> bool {
+    if wy.rem_euclid(FLINT_BAND) != 0 {
+        return false;
+    }
+    let h = mix64(
+        (x >> 1) as u64
+            ^ ((z >> 1) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ (wy as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F),
+    );
+    h.is_multiple_of(4)
+}
+
+const FLINT_BAND: i64 = 5;
+
+/// The tunables (ADR-0028 §7): every world uses [`Params::default`] until
+/// world options are saved with the world.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Params {
+    /// Multiplies every sedimentary unit's thickness.
+    pub cover_scale: f32,
+    /// Depth of the floor (§5) under cratons, ordinary ground, and hot
+    /// ground (rifts, arcs, ocean), blocks below the datum.
+    pub floor_depth: (f32, f32, f32),
+    /// Below this shield noise, a craton's cover is stripped (a shield).
+    pub shield_below: f32,
+    /// Above this sag noise, a platform sinks into a basin.
+    pub basin_above: f32,
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Self {
+            cover_scale: 1.0,
+            floor_depth: (1_400.0, 1_000.0, 600.0),
+            shield_below: 0.3,
+            basin_above: 0.38,
+        }
+    }
+}
+
+/// Blocks between the datum lattice's nodes (ADR-0028 §3). A divisor of
+/// the world quantum (8 192), so the lattice tiles every legal world.
+pub const DATUM_SPACING: i64 = 1_024;
+/// Samples either side of a node, and blocks between them: a node holds
+/// the highest base surface within ±512 blocks.
+const DATUM_SAMPLES: i64 = 2;
+const DATUM_STEP: i64 = 256;
+
+/// An orogen's core: cover is gone within this of its line, and grade
+/// is highest, blocks (scaled by the boundary's strength).
+const CORE_HALF_WIDTH: f32 = 1_200.0;
+/// A suture's ophiolite strip, either side of the line.
+const SUTURE_HALF_WIDTH: f32 = 260.0;
+/// How far a foreland basin reaches beyond its fold belt.
+const FORELAND_REACH: f32 = 3_200.0;
+/// Fold trains (§8 step 3): crest to crest, and how high.
+const FOLD_WAVELENGTH: f32 = 640.0;
+const FOLD_AMPLITUDE: f32 = 80.0;
+/// A rift's fault blocks: their width, the most one drops against the
+/// next, and their tilt.
+const FAULT_BLOCK: f32 = 520.0;
+const FAULT_THROW: f32 = 170.0;
+const FAULT_TILT: f32 = 0.14;
+/// How far either side of its line a rift's rocks reach.
+const RIFT_HALF_WIDTH: f32 = 1_300.0;
+/// A passive margin's reach either side of the shore.
+const MARGIN_REACH: f32 = 2_600.0;
+/// Hotspots: the plume's own volcanoes, and the track behind it.
+const PLUME_RADIUS: f32 = 2_200.0;
+const TRACK_LENGTH: f32 = 16_000.0;
+const TRACK_HALF_WIDTH: f32 = 1_600.0;
+/// Edges wander by this much, blocks, so provinces interfinger.
+const EDGE_JITTER: f32 = 300.0;
+/// An arc's lavas begin at this weight and are full at a half, where
+/// the province begins: they reach only a little beyond it.
+const ARC_ONSET: f32 = 0.25;
+
+fn arc_ramp(v: f32) -> f32 {
+    smoothstep(ARC_ONSET, 0.5, v)
+}
+
+/// A shield is named from this weight, where nine-tenths of the cover is
+/// gone (`gone`), not at a half, where all of it is.
+const SHIELD_FROM: f32 = 0.4;
+
+/// A shield fades out this far short of a weld to younger ground.
+const SHIELD_EDGE: f32 = 900.0;
+/// Platform dip: blocks of rise and fall over its wavelength.
+const DIP_AMPLITUDE: f32 = 45.0;
+/// How far a basin's floor sags at its deepest, blocks, and how much
+/// thicker its beds are there.
+const BASIN_SAG: f32 = 220.0;
+const BASIN_THICKENING: f32 = 1.2;
+
+/// A bed of a continent's cover: its unit and nominal thickness.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Bed {
+    unit: Unit,
+    thick: f32,
+}
+
+/// What one continent's history laid on it: its cover, youngest first,
+/// and whether its present climate in the Orean was humid (for the coal
+/// in its molasse).
+#[derive(Clone, Debug, PartialEq)]
+struct ContinentHistory {
+    cover: Vec<Bed>,
+    orean_humid: bool,
+}
+
+/// The geology of one world. Built with its generator; cheap to share.
+#[derive(Debug)]
+pub struct Geology {
+    seed: u64,
+    shape: WorldShape,
+    params: Params,
+    continents: Vec<ContinentHistory>,
+    nodes: (i64, i64),
+    datum: Box<[OnceLock<(f32, f32)>]>,
+    jitter: LandformNoise,
+    dip: LandformNoise,
+    shield: LandformNoise,
+    sag: LandformNoise,
+    thick: LandformNoise,
+    granite: LandformNoise,
+    greenstone: LandformNoise,
+    banding: LandformNoise,
+    fold_phase: LandformNoise,
+}
+
+/// The smooth weights a column's stack is built from (module docs, 1).
+#[derive(Clone, Copy, Debug, Default)]
+struct Weights {
+    continental: bool,
+    terrane: u32,
+    core: f32,
+    /// Grade within the core, `[0, 1]`, highest on the line.
+    grade: f32,
+    /// Distance across the strongest compressional boundary, for the
+    /// core's banding.
+    core_over: f32,
+    suture: f32,
+    /// The strip's suture is an old one (Thalassian): an old orogen's.
+    suture_old: bool,
+    suture_over: f32,
+    fold: f32,
+    fold_over: f32,
+    foreland: f32,
+    /// Toward the range, `[0, 1]`: a foreland thickens toward it.
+    foreland_near: f32,
+    arc: f32,
+    island_arc: f32,
+    old: f32,
+    old_age: Option<Age>,
+    rift: f32,
+    rift_over: f32,
+    ridge: f32,
+    margin: f32,
+    seaward: f32,
+    shield: f32,
+    /// How far from any weld to younger-than-Ferrian ground, as a fade
+    /// in `[0, 1]`: a shield ends before its terrane does, so cover does
+    /// not step at the line.
+    old_ground: f32,
+    basin: f32,
+    plume: f32,
+    track: f32,
+}
+
+impl Geology {
+    pub fn new(seed: u64, shape: WorldShape, tectonics: &Tectonics) -> Self {
+        Self::with_params(seed, shape, tectonics, Params::default())
+    }
+
+    pub fn with_params(
+        seed: u64,
+        shape: WorldShape,
+        tectonics: &Tectonics,
+        params: Params,
+    ) -> Self {
+        let n = |w: i64, salt: u64| LandformNoise::new(shape, w, salt ^ 0x6E01_0000);
+        let continents = tectonics
+            .terranes()
+            .iter()
+            .filter_map(|t| t.continent)
+            .max()
+            .map_or(0, |m| m as usize + 1);
+        let nodes = (
+            shape.size_x() / DATUM_SPACING,
+            shape.size_z() / DATUM_SPACING,
+        );
+        Self {
+            seed,
+            shape,
+            params,
+            continents: (0..continents as u32).map(|c| history(seed, c)).collect(),
+            nodes,
+            datum: (0..nodes.0 * nodes.1).map(|_| OnceLock::new()).collect(),
+            jitter: n(700, 1),
+            dip: n(14_000, 2),
+            shield: n(9_000, 3),
+            sag: n(15_000, 4),
+            thick: n(5_000, 5),
+            granite: n(1_800, 6),
+            greenstone: n(2_600, 7),
+            banding: n(420, 8),
+            fold_phase: n(6_000, 9),
+        }
+    }
+
+    pub fn params(&self) -> Params {
+        self.params
+    }
+
+    /// The datum before structure: the envelope of the base terrain
+    /// (ADR-0028 §3), blended between lattice nodes by a cubic B-spline. `x`, `z` on any lap.
+    pub fn envelope(&self, elevation: &Elevation, x: i64, z: i64) -> f32 {
+        self.blend(elevation, x, z).0
+    }
+
+    /// The envelope and its floor: the highest and lowest base surface
+    /// near the column, blended the same way. The floor of the world
+    /// (§5) hangs below the lowest, so no valley reaches it.
+    fn blend(&self, elevation: &Elevation, x: i64, z: i64) -> (f32, f32) {
+        let (x, z) = (self.shape.canonical_x(x), self.shape.canonical_z(z));
+        let (i, j) = (x.div_euclid(DATUM_SPACING), z.div_euclid(DATUM_SPACING));
+        let fx = (x - i * DATUM_SPACING) as f32 / DATUM_SPACING as f32;
+        let fz = (z - j * DATUM_SPACING) as f32 / DATUM_SPACING as f32;
+        // A uniform cubic B-spline over the 4×4 nodes round the column:
+        // smooth to the second derivative, so beds bend without creases,
+        // and a change from node to node is spread over two cells.
+        let (wx, wz) = (bspline(fx), bspline(fz));
+        let (mut top, mut low) = (0.0f32, 0.0f32);
+        for (b, wb) in wz.iter().enumerate() {
+            for (a, wa) in wx.iter().enumerate() {
+                let n = self.node(elevation, i + a as i64 - 1, j + b as i64 - 1);
+                top += wa * wb * n.0;
+                low += wa * wb * n.1;
+            }
+        }
+        (top, low)
+    }
+
+    /// One node of the datum lattice, worked out the first time it is
+    /// asked for: the highest and lowest base surface within a kilometre
+    /// of it.
+    fn node(&self, elevation: &Elevation, i: i64, j: i64) -> (f32, f32) {
+        let (i, j) = (i.rem_euclid(self.nodes.0), j.rem_euclid(self.nodes.1));
+        *self.datum[(j * self.nodes.0 + i) as usize].get_or_init(|| {
+            let (cx, cz) = (i * DATUM_SPACING, j * DATUM_SPACING);
+            let (mut top, mut low) = (i64::MIN, i64::MAX);
+            for dj in -DATUM_SAMPLES..=DATUM_SAMPLES {
+                for di in -DATUM_SAMPLES..=DATUM_SAMPLES {
+                    let h = elevation
+                        .surface(cx + di * DATUM_STEP, cz + dj * DATUM_STEP)
+                        .height;
+                    top = top.max(h);
+                    low = low.min(h);
+                }
+            }
+            (top as f32, low as f32)
+        })
+    }
+
+    /// The province a column is in.
+    pub fn province(&self, elevation: &Elevation, x: i64, z: i64) -> Province {
+        province_of(&self.weights(elevation, x, z))
+    }
+
+    /// Every unit of a column, youngest first, down to the floor.
+    pub fn units(&self, elevation: &Elevation, x: i64, z: i64) -> Units {
+        let w = self.weights(elevation, x, z);
+        self.stack(elevation, x, z, &w)
+    }
+
+    /// [`Self::units`] as the chunk generator keeps them.
+    pub fn strata(&self, elevation: &Elevation, x: i64, z: i64) -> Strata {
+        Strata::from_units(&self.units(elevation, x, z))
+    }
+
+    fn noise(&self, elevation: &Elevation, x: i64, z: i64, n: &LandformNoise) -> f32 {
+        elevation.noise(x, z, n)
+    }
+
+    fn weights(&self, elevation: &Elevation, x: i64, z: i64) -> Weights {
+        let tectonics = elevation.tectonics();
+        let jitter = self.noise(elevation, x, z, &self.jitter) * EDGE_JITTER;
+        let wander = elevation.wander(x, z);
+        let mut w = Weights {
+            old_ground: 1.0,
+            ..Weights::default()
+        };
+        let mut inland = 0.0f32;
+        tectonics.column(x, z, |column| {
+            inland = column.continentalness() as f32;
+            w.terrane = column.terrane();
+            column.boundaries(|boundary, over, fade| {
+                let (over, fade) = (over as f32 + jitter, fade as f32);
+                let far = over.abs();
+                let bhw = BELT_HALF_WIDTH as f32;
+                match boundary {
+                    Boundary::Convergent {
+                        kind: Convergence::Collision,
+                        ..
+                    } => compressional(&mut w, over, fade, 1.0, over < 0.0),
+                    Boundary::Suture(age) if age >= Age::Rhexian => {
+                        let s = boundary.belt_strength() as f32;
+                        compressional(&mut w, over, fade, s, over < 0.0)
+                    }
+                    Boundary::Convergent {
+                        kind: Convergence::ContinentalArc,
+                        ..
+                    } if over > 0.0 => {
+                        let set = ARC_SETBACK as f32 * bhw;
+                        let arc = fade * band(over, set * 0.6, bhw);
+                        w.arc = w.arc.max(arc);
+                        let fl = fade * band(over, bhw * 0.9, bhw + FORELAND_REACH);
+                        if fl > w.foreland {
+                            w.foreland = fl;
+                            w.foreland_near = 1.0 - ((over - bhw) / FORELAND_REACH).clamp(0.0, 1.0);
+                        }
+                    }
+                    Boundary::Convergent {
+                        kind: Convergence::IslandArc,
+                        ..
+                    } if over > 0.0 => {
+                        let set = ARC_SETBACK as f32 * bhw;
+                        w.island_arc = w.island_arc.max(fade * band(over, set * 0.6, bhw));
+                    }
+                    Boundary::Suture(age) => {
+                        let s = boundary.belt_strength() as f32;
+                        let width = bhw * s;
+                        let old = fade * (1.0 - smoothstep(width * 0.55, width, far));
+                        if old > w.old {
+                            w.old = old;
+                            w.old_age = Some(age);
+                        }
+                        if age > Age::Ferrian {
+                            let near = 1.0 - smoothstep(0.0, SHIELD_EDGE, far);
+                            w.old_ground = w.old_ground.min(1.0 - fade * near);
+                        }
+                        if age == Age::Thalassian {
+                            let strip = fade
+                                * (1.0
+                                    - smoothstep(SUTURE_HALF_WIDTH * 0.7, SUTURE_HALF_WIDTH, far));
+                            if strip > w.suture {
+                                w.suture = strip;
+                                w.suture_old = true;
+                                w.suture_over = over;
+                            }
+                        }
+                    }
+                    Boundary::Rift => {
+                        let u = over + wander * RIFT_WANDER;
+                        let rift = fade
+                            * (1.0 - smoothstep(RIFT_HALF_WIDTH * 0.75, RIFT_HALF_WIDTH, u.abs()));
+                        if rift > w.rift {
+                            w.rift = rift;
+                            w.rift_over = u;
+                        }
+                    }
+                    Boundary::Seam(age) if age > Age::Ferrian => {
+                        let near = 1.0 - smoothstep(0.0, SHIELD_EDGE, far);
+                        w.old_ground = w.old_ground.min(1.0 - fade * near);
+                    }
+                    Boundary::Ridge => {
+                        w.ridge = w.ridge.max(fade * (1.0 - smoothstep(0.0, bhw, far)));
+                    }
+                    _ => {}
+                }
+            });
+        });
+        let terrane = tectonics.terranes()[w.terrane as usize];
+        w.continental = terrane.crust == Crust::Continental;
+        let active = w
+            .arc
+            .max(w.island_arc)
+            .max(w.fold)
+            .max(w.core)
+            .max(w.foreland);
+        // A passive margin: near a shore no active boundary claims.
+        w.margin = (1.0 - smoothstep(MARGIN_REACH * 0.6, MARGIN_REACH, (inland - jitter).abs()))
+            * (1.0 - active);
+        w.seaward = smoothstep(
+            COAST_REACH as f32 * 0.7,
+            -(COAST_REACH as f32) * 0.7,
+            inland,
+        );
+        if w.continental {
+            let interior = 1.0 - active.max(w.rift).max(w.old);
+            // Shields are the oldest ground: cratons, and the Ferrian belts
+            // welded round them (the Canadian Shield's Proterozoic provinces).
+            if terrane.craton || terrane.age.is_some_and(|a| a <= Age::Ferrian) {
+                // A shield runs on across the worn belts round it (the
+                // Canadian Shield is many welded cratons); only today's
+                // boundaries and rifts end it.
+                let s = self.noise(elevation, x, z, &self.shield);
+                let cut = self.params.shield_below;
+                w.shield = (1.0 - smoothstep(cut - 0.08, cut + 0.08, s))
+                    * (1.0 - active.max(w.rift))
+                    * w.old_ground;
+            }
+            let sag = self.noise(elevation, x, z, &self.sag);
+            let cut = self.params.basin_above;
+            w.basin = smoothstep(cut, cut + 0.25, sag) * interior * (1.0 - w.margin);
+        }
+        // Hotspots: the plume, and the track it has left on its plate.
+        for spot in tectonics.hotspots() {
+            let dx = self.shape.delta_x(spot.x, x) as f32;
+            let dz = self.shape.delta_z(spot.z, z) as f32;
+            let d = (dx * dx + dz * dz).sqrt();
+            w.plume = w
+                .plume
+                .max(1.0 - smoothstep(PLUME_RADIUS * 0.6, PLUME_RADIUS, d));
+            let (px, pz) = tectonics.plates()[spot.plate as usize].drift;
+            let len = ((px * px + pz * pz) as f32).sqrt();
+            if len > 1e-6 {
+                let (ux, uz) = (px as f32 / len, pz as f32 / len);
+                let along = dx * ux + dz * uz;
+                let across = (dx * uz - dz * ux).abs();
+                let t = (1.0 - smoothstep(TRACK_HALF_WIDTH * 0.6, TRACK_HALF_WIDTH, across))
+                    * smoothstep(PLUME_RADIUS * 0.5, PLUME_RADIUS, along)
+                    * (1.0 - smoothstep(TRACK_LENGTH * 0.8, TRACK_LENGTH, along));
+                w.track = w.track.max(t);
+            }
+        }
+        w
+    }
+
+    /// A column's stack (module docs, 3).
+    fn stack(&self, elevation: &Elevation, x: i64, z: i64, w: &Weights) -> Units {
+        let tectonics = elevation.tectonics();
+        let terrane = tectonics.terranes()[w.terrane as usize];
+        let province = province_of(w);
+        let (envelope, lowest) = self.blend(elevation, x, z);
+        // Structure (§8 step 3).
+        let dip = self.noise(elevation, x, z, &self.dip) * DIP_AMPLITUDE;
+        let phase = self.noise(elevation, x, z, &self.fold_phase);
+        let fold = w.fold * FOLD_AMPLITUDE * wave(w.fold_over / FOLD_WAVELENGTH + phase);
+        let fault = if w.rift > 0.0 {
+            let u = w.rift_over / FAULT_BLOCK;
+            let k = u.floor();
+            let f = u - k;
+            let h =
+                mix64(self.seed ^ 0xFA17 ^ (k as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let drop = (h % 1024) as f32 / 1024.0;
+            let tilt = if h & 1 << 20 == 0 { 1.0 } else { -1.0 };
+            w.rift * (tilt * (f - 0.5) * FAULT_BLOCK * FAULT_TILT - drop * FAULT_THROW)
+        } else {
+            0.0
+        };
+        let sag = w.basin * BASIN_SAG;
+        let datum = envelope + dip + fold + fault - sag;
+
+        let thick_noise = 1.0 + 0.3 * self.noise(elevation, x, z, &self.thick);
+        let scale = self.params.cover_scale * thick_noise;
+        let mut b = Builder::new(datum);
+
+        let humid_orean = w.continental
+            && terrane
+                .continent
+                .is_some_and(|c| self.continents[c as usize].orean_humid);
+        let fossil = |unit: Unit, salt: u64| -> Unit { fossilise(self.seed, unit, salt) };
+
+        // --- Youngest first: each group is younger than or as old as the
+        // --- next (`ages_never_increase_downward`).
+        // A hotspot's own volcanoes, today's.
+        if w.plume > 0.0 {
+            b.put(unit(r::BASALT, Age::Nivean, Env::Volcanic), w.plume * 70.0);
+        }
+        // An island arc on its ocean floor.
+        if w.island_arc > ARC_ONSET {
+            let a = arc_ramp(w.island_arc);
+            b.put(
+                fossil(unit(r::LIMESTONE, Age::Nivean, Env::Shelf), 1),
+                a * 12.0 * scale,
+            );
+            b.put(
+                unit(r::SANDSTONE, Age::Orean, Env::Volcanic),
+                a * 25.0 * scale,
+            );
+            b.put(unit(r::ANDESITE, Age::Orean, Env::Volcanic), a * 110.0);
+        }
+        if w.continental {
+            // A continental arc's lavas.
+            if w.arc > ARC_ONSET {
+                b.put(
+                    unit(r::ANDESITE, Age::Orean, Env::Volcanic),
+                    arc_ramp(w.arc) * 140.0,
+                );
+            }
+            // A rift's fill: lavas, lake shale, salt where dry, redbeds and
+            // fans off its scarps.
+            if w.rift > 0.0 {
+                let a = w.rift * scale;
+                b.put(unit(r::BASALT, Age::Orean, Env::Volcanic), a * 10.0);
+                b.put(unit(r::SHALE, Age::Orean, Env::Lake), a * 30.0);
+                if !humid_orean {
+                    b.put(unit(r::GYPSUM, Age::Orean, Env::Evaporite), a * 5.0);
+                    b.put(unit(r::ROCK_SALT, Age::Orean, Env::Evaporite), a * 10.0);
+                }
+                b.put(unit(r::RED_SANDSTONE, Age::Orean, Env::Desert), a * 35.0);
+                b.put(unit(r::CONGLOMERATE, Age::Orean, Env::River), a * 25.0);
+            }
+            // A foreland: molasse over flysch, thickening toward the range.
+            let fl = w.foreland.max(w.fold * 0.6);
+            if fl > 0.0 {
+                let a = fl * (0.4 + 1.6 * w.foreland_near.max(w.fold)) * scale;
+                b.put(unit(r::CONGLOMERATE, Age::Orean, Env::River), a * 15.0);
+                b.put(unit(r::RED_SANDSTONE, Age::Orean, Env::River), a * 30.0);
+                if humid_orean {
+                    b.put(fossil(unit(r::COAL, Age::Orean, Env::Swamp), 2), fl * 3.0);
+                    b.put(unit(r::SILTSTONE, Age::Orean, Env::River), a * 12.0);
+                }
+                b.put(unit(r::SHALE, Age::Orean, Env::DeepSea), a * 28.0);
+                b.put(unit(r::SANDSTONE, Age::Orean, Env::DeepSea), a * 5.0);
+                b.put(
+                    fossil(unit(r::SHALE, Age::Orean, Env::DeepSea), 3),
+                    a * 28.0,
+                );
+            }
+        }
+        if !w.continental {
+            // The ocean's drape: clay, chalk above the depth it dissolves
+            // at, chert; thin at the ridge.
+            let drape = (1.0 - w.ridge)
+                * (6.0 + 30.0 * (0.5 + 0.5 * self.noise(elevation, x, z, &self.thick)));
+            b.put(unit(r::SHALE, Age::Orean, Env::DeepSea), drape * 0.4);
+            b.put(
+                fossil(unit(r::CHALK, Age::Orean, Env::DeepSea), 6),
+                drape * 0.35,
+            );
+            b.put(unit(r::CHERT, Age::Orean, Env::DeepSea), drape * 0.25);
+        }
+        // A passive margin's wedge, thickening seaward; on the continent,
+        // over the fill of the rift it began as.
+        if w.margin > 0.0 {
+            let a = w.margin * (1.0 + 3.0 * w.seaward) * scale;
+            b.put(
+                fossil(unit(r::LIMESTONE, Age::Orean, Env::Shelf), 4),
+                a * 18.0,
+            );
+            b.put(fossil(unit(r::SHALE, Age::Orean, Env::Shelf), 5), a * 24.0);
+            b.put(unit(r::SANDSTONE, Age::Orean, Env::Shelf), a * 14.0);
+            if w.continental {
+                let fill = w.margin * scale * risen(w);
+                b.put(
+                    unit(r::ROCK_SALT, Age::Rhexian, Env::Evaporite),
+                    fill * 14.0,
+                );
+                b.put(unit(r::BASALT, Age::Rhexian, Env::Volcanic), fill * 8.0);
+                b.put(
+                    unit(r::RED_SANDSTONE, Age::Rhexian, Env::Desert),
+                    fill * 22.0,
+                );
+            }
+        }
+        if w.continental {
+            // Flood basalt along a plume's track, where the continent passed
+            // over it in the Sundering.
+            if w.track > 0.0 {
+                for _ in 0..6 {
+                    b.put(
+                        unit(r::BASALT, Age::Rhexian, Env::Volcanic),
+                        w.track * risen(w) * 16.0,
+                    );
+                }
+            }
+            // The continent's cover, younger than the rock under it. Gone
+            // where a core, an arc's root or a suture's slices come up — by
+            // the time their basement is chosen (weight 1/2), so no cover
+            // lies on rock made after it.
+            let cover = risen(w) * gone(w.shield) * (1.0 - 0.6 * w.old);
+            if cover > 0.0
+                && let Some(c) = terrane.continent
+            {
+                // A terrane squeezed today is dated Orean by the framework
+                // whatever its history (`Terrane::age`); its rock is older
+                // than the Sundering's cover on it.
+                let mut since = if terrane.craton {
+                    Age::Eoan
+                } else {
+                    terrane.age.unwrap_or(Age::Eoan).min(Age::Thalassian)
+                };
+                if w.old > 0.5 {
+                    since = since.max(w.old_age.unwrap_or(Age::Eoan));
+                }
+                let thicken = 1.0 + BASIN_THICKENING * w.basin;
+                // Beds of the weld's own age too: a belt welded early in
+                // an age is flooded by that age's later seas.
+                for bed in &self.continents[c as usize].cover {
+                    if bed.unit.age > since || (since > Age::Eoan && bed.unit.age == since) {
+                        b.put(bed.unit, bed.thick * cover * thicken * scale);
+                    }
+                }
+            }
+            b.put(
+                self.basement(elevation, x, z, w, terrane.craton, terrane.age),
+                f32::INFINITY,
+            );
+        } else {
+            // The ocean's crust, under its drape.
+            let crust = if w.ridge > 0.5 {
+                Age::Orean
+            } else {
+                Age::Rhexian
+            };
+            b.put(unit(r::BASALT, crust, Env::OceanCrust), 150.0);
+            b.put(unit(r::GABBRO, crust, Env::OceanCrust), 300.0);
+            b.put(unit(r::PERIDOTITE, crust, Env::OceanCrust), f32::INFINITY);
+        }
+        // The floor (§5): hot ground shallowest, cratons deepest.
+        let (cold, usual, hot) = self.params.floor_depth;
+        let depth = match province {
+            Province::Rift
+            | Province::ContinentalArc
+            | Province::IslandArc
+            | Province::OceanFloor
+            | Province::HotspotChain => hot,
+            Province::Shield | Province::Platform | Province::IntracratonicBasin => cold,
+            _ => usual,
+        };
+        b.floor(lowest - depth);
+        b.finish(province)
+    }
+
+    /// The crystalline rock under a continent's cover (§6): by province,
+    /// grade and noise. Steep and laterally varied — basement has no
+    /// bedding to lie flat.
+    fn basement(
+        &self,
+        elevation: &Elevation,
+        x: i64,
+        z: i64,
+        w: &Weights,
+        craton: bool,
+        age: Option<Age>,
+    ) -> Unit {
+        let granite = self.noise(elevation, x, z, &self.granite);
+        let band = self.noise(elevation, x, z, &self.banding);
+        if w.suture > 0.5 {
+            // Ophiolite: slices of ocean floor, across the strip.
+            let k =
+                ((w.suture_over / 55.0).floor() as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let rock = match mix64(self.seed ^ 0x0F10 ^ k) % 5 {
+                0 => r::SERPENTINITE,
+                1 => r::GABBRO,
+                2 => r::BASALT,
+                3 => r::CHERT,
+                _ => r::PERIDOTITE,
+            };
+            let age = if w.suture_old {
+                Age::Thalassian
+            } else {
+                Age::Orean
+            };
+            return unit(rock, age, Env::OceanCrust);
+        }
+        if w.core > 0.5 {
+            if granite > 0.55 {
+                return unit(r::GRANITE, Age::Orean, Env::Crystalline);
+            }
+            let rock = if w.grade > 0.6 {
+                r::GNEISS
+            } else if w.grade > 0.3 {
+                r::SCHIST
+            } else {
+                r::SLATE
+            };
+            // Bands of other protoliths, along strike.
+            let p = wave(w.core_over / 110.0 + band);
+            let rock = if p > 0.8 {
+                r::MARBLE
+            } else if p < -0.85 {
+                r::QUARTZITE
+            } else {
+                rock
+            };
+            return unit(rock, Age::Orean, Env::Crystalline);
+        }
+        if w.arc > 0.5 {
+            // The arc's root: its batholith.
+            return unit(r::GRANITE, Age::Orean, Env::Crystalline);
+        }
+        if w.old > 0.5 {
+            let age = w.old_age.unwrap_or(Age::Thalassian);
+            if granite > 0.5 {
+                return unit(r::GRANITE, age, Env::Crystalline);
+            }
+            let rock = if band > 0.45 {
+                r::QUARTZITE
+            } else if band > 0.0 {
+                r::SCHIST
+            } else if w.old > 0.85 {
+                r::GNEISS
+            } else {
+                r::SLATE
+            };
+            return unit(rock, age, Env::Crystalline);
+        }
+        let age = if craton {
+            Age::Eoan
+        } else {
+            age.unwrap_or(Age::Eoan).min(Age::Thalassian)
+        };
+        if granite > 0.6 {
+            return unit(r::GRANITE, age, Env::Crystalline);
+        }
+        if craton {
+            // Greenstone belts, with banded iron down their middles.
+            let g = self.noise(elevation, x, z, &self.greenstone).abs();
+            if g < 0.018 {
+                return unit(r::BANDED_IRON, Age::Eoan, Env::Shelf);
+            }
+            if g < 0.07 {
+                return unit(r::GREENSTONE, Age::Eoan, Env::Crystalline);
+            }
+            return unit(r::GNEISS, Age::Eoan, Env::Crystalline);
+        }
+        let rock = match age {
+            Age::Eoan | Age::Ferrian => r::GNEISS,
+            Age::Thalassian => {
+                if band > 0.3 {
+                    r::GNEISS
+                } else {
+                    r::SCHIST
+                }
+            }
+            _ => {
+                if band > 0.2 {
+                    r::SCHIST
+                } else {
+                    r::SLATE
+                }
+            }
+        };
+        unit(rock, age, Env::Crystalline)
+    }
+}
+
+/// What survives of anything a weight's rise strips: all of it at 0,
+/// none from a half — where that weight's province begins.
+fn gone(v: f32) -> f32 {
+    1.0 - smoothstep(0.0, 0.5, v)
+}
+
+/// What survives, of the Sundering's beds and older, where rock made in
+/// the Orean comes up from below: an orogen's core, a suture's slices, an
+/// arc's root. Stripped from the weight at which an arc's lavas begin
+/// ([`ARC_ONSET`]) to none by the time that rock is the basement (1/2),
+/// so nothing older lies on rock made after it — and a platform beside
+/// an arc keeps its beds whole.
+fn risen(w: &Weights) -> f32 {
+    let strip = |v: f32| 1.0 - smoothstep(ARC_ONSET, 0.5, v);
+    strip(w.core) * strip(w.suture) * strip(w.arc)
+}
+
+/// Weights from a compressional boundary (a collision, or a suture being
+/// squeezed again today): core, suture strip, fold belt, foreland on
+/// `lower`'s side.
+fn compressional(w: &mut Weights, over: f32, fade: f32, strength: f32, lower: bool) {
+    let far = over.abs();
+    let bhw = BELT_HALF_WIDTH as f32 * strength.max(0.5);
+    let core_hw = CORE_HALF_WIDTH * strength;
+    let core = fade * (1.0 - smoothstep(core_hw * 0.75, core_hw, far));
+    if core > w.core {
+        w.core = core;
+        w.grade = 1.0 - (far / core_hw).clamp(0.0, 1.0);
+        w.core_over = over;
+    }
+    let strip = fade * (1.0 - smoothstep(SUTURE_HALF_WIDTH * 0.7, SUTURE_HALF_WIDTH, far));
+    if strip > w.suture {
+        w.suture = strip;
+        w.suture_old = false;
+        w.suture_over = over;
+    }
+    let fold =
+        fade * smoothstep(core_hw * 0.6, core_hw, far) * (1.0 - smoothstep(bhw * 0.85, bhw, far));
+    if fold > w.fold {
+        w.fold = fold;
+        w.fold_over = over;
+    }
+    if lower {
+        let fl = fade * band(far, bhw * 0.8, bhw + FORELAND_REACH);
+        if fl > w.foreland {
+            w.foreland = fl;
+            w.foreland_near = 1.0 - ((far - bhw * 0.8) / FORELAND_REACH).clamp(0.0, 1.0);
+        }
+    }
+}
+
+/// The province a column's weights name: the first that holds, from the
+/// strongest boundary to the quietest (ADR-0028 §1).
+fn province_of(w: &Weights) -> Province {
+    if w.suture > 0.5 {
+        return Province::Suture;
+    }
+    if !w.continental {
+        return if w.island_arc > 0.5 {
+            Province::IslandArc
+        } else if w.plume > 0.5 || w.track > 0.5 {
+            Province::HotspotChain
+        } else if w.margin > 0.5 {
+            Province::PassiveMargin
+        } else {
+            Province::OceanFloor
+        };
+    }
+    if w.core > 0.5 {
+        Province::OrogenCore
+    } else if w.arc > 0.5 {
+        Province::ContinentalArc
+    } else if w.fold > 0.5 {
+        Province::FoldThrustBelt
+    } else if w.foreland > 0.5 {
+        Province::ForelandBasin
+    } else if w.rift > 0.5 {
+        Province::Rift
+    } else if w.plume > 0.5 {
+        Province::HotspotChain
+    } else if w.track > 0.5 {
+        Province::FloodBasalt
+    } else if w.shield > SHIELD_FROM && w.margin.max(w.foreland).max(w.rift).max(w.track) < 0.2 {
+        Province::Shield
+    } else if w.old > 0.5 {
+        Province::OldOrogen
+    } else if w.margin > 0.5 {
+        Province::PassiveMargin
+    } else if w.basin > 0.5 {
+        Province::IntracratonicBasin
+    } else {
+        Province::Platform
+    }
+}
+
+/// Fills a column's units down from the datum.
+struct Builder {
+    units: Units,
+    /// The depth reached so far, blocks below the datum, unrounded.
+    at: f32,
+}
+
+impl Builder {
+    fn new(datum: f32) -> Self {
+        let placeholder = unit(r::PLASTIC_ROCK, Age::Eoan, Env::Deep);
+        Self {
+            units: Units {
+                province: Province::Platform,
+                len: 0,
+                bottom: [i64::MIN; MAX_UNITS],
+                unit: [placeholder; MAX_UNITS],
+                datum: datum.round() as i64,
+            },
+            at: datum,
+        }
+    }
+
+    /// The next unit down, `thick` blocks (infinite: to the floor). Under
+    /// half a block it pinches out.
+    fn put(&mut self, unit: Unit, thick: f32) {
+        // Two slots are kept: the basement's and the floor's.
+        let room = if thick.is_finite() { 2 } else { 1 };
+        if thick.is_nan() || thick < 0.5 || self.units.len + room >= MAX_UNITS {
+            return;
+        }
+        let bottom = self.at - thick;
+        let n = self.units.len;
+        let b = if bottom.is_finite() {
+            bottom.round() as i64
+        } else {
+            i64::MIN
+        };
+        if n > 0 && b >= self.units.bottom[n - 1] {
+            return; // rounded away
+        }
+        self.units.unit[n] = unit;
+        self.units.bottom[n] = b;
+        self.units.len += 1;
+        self.at = bottom;
+    }
+
+    /// The floor at height `floor`: every unit is cut off there, and
+    /// plastic rock is below.
+    fn floor(&mut self, floor: f32) {
+        let floor = floor.round() as i64;
+        // The first unit that reaches below the floor ends there; those
+        // under it go. The basement reaches down for ever, so one does.
+        let mut n = 0;
+        while n < self.units.len {
+            n += 1;
+            if self.units.bottom[n - 1] < floor {
+                self.units.bottom[n - 1] = floor;
+                break;
+            }
+        }
+        self.units.len = n;
+        self.units.unit[n] = unit(r::PLASTIC_ROCK, Age::Nivean, Env::Deep);
+        self.units.bottom[n] = i64::MIN;
+        self.units.len += 1;
+    }
+
+    fn finish(mut self, province: Province) -> Units {
+        self.units.province = province;
+        self.units
+    }
+}
+
+fn unit(rock: BlockId, age: Age, env: Env) -> Unit {
+    Unit { rock, age, env }
+}
+
+/// A unit as found: limestone, chalk, shale and coal of the Thalassian or
+/// later, laid in the sea or a swamp, are fossil-bearing by a per-unit
+/// hash, about half of them; a Ferrian dolostone can be stromatolitic
+/// (`docs/geology.md` §7, *Fossils*).
+fn fossilise(seed: u64, u: Unit, salt: u64) -> Unit {
+    let roll =
+        mix64(seed ^ 0xF055_1100 ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (u.age as u64) << 40)
+            .is_multiple_of(2);
+    let life = u.age >= Age::Thalassian
+        && matches!(u.env, Env::Shelf | Env::DeepSea | Env::Swamp | Env::Lake);
+    let rock = match u.rock {
+        r::LIMESTONE if life && roll => r::FOSSIL_LIMESTONE,
+        r::CHALK if life && roll => r::FOSSIL_CHALK,
+        r::SHALE if life && roll => r::FOSSIL_SHALE,
+        r::COAL if life && roll => r::FOSSIL_COAL,
+        r::DOLOSTONE if u.age == Age::Ferrian && roll => r::STROMATOLITE,
+        rock => rock,
+    };
+    Unit { rock, ..u }
+}
+
+/// One continent's cover (§7, *Sequences*), youngest first, from a hash
+/// of the seed and the continent: a Rhexian sequence, two to four
+/// Thalassian ones, a Ferrian one. Each sequence is humid or arid: coal
+/// in humid shale, gypsum and salt over arid limestone.
+fn history(seed: u64, continent: u32) -> ContinentHistory {
+    let mut h =
+        mix64(seed ^ 0xC0E7_1000 ^ u64::from(continent).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut roll = |n: u64| {
+        h = mix64(h.wrapping_add(0x9E37_79B9_7F4A_7C15));
+        h % n
+    };
+    let mut cover = Vec::new();
+    let mut salt = u64::from(continent) << 16;
+    let mut bed = |cover: &mut Vec<Bed>, rock, age, env, thick: f32| {
+        salt += 1;
+        cover.push(Bed {
+            unit: fossilise(seed, unit(rock, age, env), salt),
+            thick,
+        });
+    };
+    // Rhexian: redbeds, then a clear sea's chalk or limestone.
+    if roll(10) < 6 {
+        bed(
+            &mut cover,
+            r::CHALK,
+            Age::Rhexian,
+            Env::DeepSea,
+            30.0 + roll(20) as f32,
+        );
+    } else {
+        bed(
+            &mut cover,
+            r::LIMESTONE,
+            Age::Rhexian,
+            Env::Shelf,
+            22.0 + roll(16) as f32,
+        );
+    }
+    bed(
+        &mut cover,
+        r::RED_SANDSTONE,
+        Age::Rhexian,
+        Env::Desert,
+        16.0 + roll(14) as f32,
+    );
+    // Thalassian cycles, youngest first; within one, Walther's order from
+    // the bottom: shore sand, offshore mud, clear-water lime.
+    let cycles = 2 + roll(3);
+    for _ in 0..cycles {
+        let humid = roll(10) < 6;
+        if !humid {
+            bed(
+                &mut cover,
+                r::ROCK_SALT,
+                Age::Thalassian,
+                Env::Evaporite,
+                6.0 + roll(8) as f32,
+            );
+            bed(
+                &mut cover,
+                r::GYPSUM,
+                Age::Thalassian,
+                Env::Evaporite,
+                3.0 + roll(4) as f32,
+            );
+        }
+        bed(
+            &mut cover,
+            r::LIMESTONE,
+            Age::Thalassian,
+            Env::Shelf,
+            14.0 + roll(20) as f32,
+        );
+        if humid {
+            bed(
+                &mut cover,
+                r::SHALE,
+                Age::Thalassian,
+                Env::Shelf,
+                8.0 + roll(10) as f32,
+            );
+            bed(
+                &mut cover,
+                r::COAL,
+                Age::Thalassian,
+                Env::Swamp,
+                2.0 + roll(3) as f32,
+            );
+            bed(
+                &mut cover,
+                r::SILTSTONE,
+                Age::Thalassian,
+                Env::River,
+                4.0 + roll(6) as f32,
+            );
+            bed(
+                &mut cover,
+                r::SHALE,
+                Age::Thalassian,
+                Env::Shelf,
+                8.0 + roll(12) as f32,
+            );
+            bed(
+                &mut cover,
+                r::SANDSTONE,
+                Age::Thalassian,
+                Env::Shelf,
+                10.0 + roll(12) as f32,
+            );
+        } else {
+            bed(
+                &mut cover,
+                r::SHALE,
+                Age::Thalassian,
+                Env::Shelf,
+                12.0 + roll(14) as f32,
+            );
+            bed(
+                &mut cover,
+                r::RED_SANDSTONE,
+                Age::Thalassian,
+                Env::Desert,
+                10.0 + roll(12) as f32,
+            );
+        }
+    }
+    // Ferrian: the first platforms over the cratons.
+    bed(
+        &mut cover,
+        r::DOLOSTONE,
+        Age::Ferrian,
+        Env::Shelf,
+        14.0 + roll(16) as f32,
+    );
+    if roll(2) == 0 {
+        bed(
+            &mut cover,
+            r::BANDED_IRON,
+            Age::Ferrian,
+            Env::Shelf,
+            4.0 + roll(5) as f32,
+        );
+    }
+    bed(
+        &mut cover,
+        r::QUARTZITE,
+        Age::Ferrian,
+        Env::Shelf,
+        10.0 + roll(12) as f32,
+    );
+    let orean_humid = roll(10) < 6;
+    ContinentHistory { cover, orean_humid }
+}
+
+/// A periodic wave in `[-1, 1]` with period 1, smooth enough for folds:
+/// a smoothstepped triangle (bit-exact, unlike `sin`).
+pub fn wave(t: f32) -> f32 {
+    let f = t - t.floor();
+    let tri = (2.0 * f - 1.0).abs();
+    2.0 * smooth(tri) - 1.0
+}
+
+/// The four weights of a uniform cubic B-spline at `t` in `[0, 1)`, for
+/// the nodes at offsets −1, 0, 1, 2. They sum to one.
+fn bspline(t: f32) -> [f32; 4] {
+    let (t2, t3) = (t * t, t * t * t);
+    let u = 1.0 - t;
+    [
+        u * u * u / 6.0,
+        (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0,
+        (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0,
+        t3 / 6.0,
+    ]
+}
+
+/// A rise from `lo` to the start of a plateau, then a fall to nothing at
+/// `hi`: 1 between `lo` and `hi`, ramped over a fifth of the span either
+/// side, inside them.
+fn band(v: f32, lo: f32, hi: f32) -> f32 {
+    let ramp = (hi - lo) * 0.2;
+    smoothstep(lo, lo + ramp, v) * (1.0 - smoothstep(hi - ramp, hi, v))
+}
+
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn smoothstep(lo: f32, hi: f32, v: f32) -> f32 {
+    smooth((v - lo) / (hi - lo))
+}
+
+/// What kind of rock a block is, for the outcrop shares (§6, *Shares*).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RockClass {
+    Sedimentary,
+    Metamorphic,
+    Plutonic,
+    Volcanic,
+    /// Not rock: soil, sand, ice, water, air.
+    Other,
+}
+
+pub fn rock_class(rock: BlockId) -> RockClass {
+    match rock {
+        r::SANDSTONE
+        | r::RED_SANDSTONE
+        | r::CONGLOMERATE
+        | r::SILTSTONE
+        | r::SHALE
+        | r::FOSSIL_SHALE
+        | r::LIMESTONE
+        | r::FOSSIL_LIMESTONE
+        | r::DOLOSTONE
+        | r::STROMATOLITE
+        | r::CHALK
+        | r::FOSSIL_CHALK
+        | r::FLINT
+        | r::COAL
+        | r::FOSSIL_COAL
+        | r::ROCK_SALT
+        | r::GYPSUM
+        | r::BANDED_IRON
+        | r::CHERT
+        | r::BADLANDS_ORANGE
+        | r::BADLANDS_RED
+        | r::BADLANDS_TAN => RockClass::Sedimentary,
+        r::GNEISS
+        | r::SCHIST
+        | r::SLATE
+        | r::QUARTZITE
+        | r::MARBLE
+        | r::GREENSTONE
+        | r::SERPENTINITE => RockClass::Metamorphic,
+        r::GRANITE | r::GABBRO | r::PERIDOTITE => RockClass::Plutonic,
+        r::BASALT | r::ANDESITE => RockClass::Volcanic,
+        _ => RockClass::Other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Generator;
+    use vox_core::WorldShape;
+
+    const SEEDS: [u64; 3] = [0x7e22ac0de, 0x51DE_0001, 0x0BAD_5EED];
+
+    fn worlds() -> Vec<Generator> {
+        let mut out: Vec<Generator> = SEEDS
+            .iter()
+            .map(|&s| Generator::new(s, WorldShape::DEFAULT))
+            .collect();
+        let small = WorldShape::new(32_768, 32_768).unwrap();
+        out.push(Generator::new(SEEDS[1], small));
+        out
+    }
+
+    /// A grid of columns over the world, `n` a side.
+    fn grid(g: &Generator, n: i64) -> impl Iterator<Item = (i64, i64)> {
+        let step = g.shape().size_x() / n;
+        (0..n).flat_map(move |j| (0..n).map(move |i| (i * step + 13, j * step + 29)))
+    }
+
+    fn layered(u: &Unit) -> bool {
+        u.env != Env::Deep
+    }
+
+    /// Superposition (§2): down any column, each unit is as old as the
+    /// one above it or older.
+    #[test]
+    fn ages_never_increase_downward() {
+        for g in worlds() {
+            for (x, z) in grid(&g, 40) {
+                let units = g.units(x, z);
+                let mut above = Age::Nivean;
+                for (_, u) in units.iter().filter(|(_, u)| layered(u)) {
+                    assert!(
+                        u.age <= above,
+                        "{:x} ({x}, {z}) {}: {:?} under {above:?}\n{units:?}",
+                        g.seed(),
+                        units.province.name(),
+                        u.age
+                    );
+                    above = u.age;
+                }
+            }
+        }
+    }
+
+    /// Every column ends in plastic rock, deep below its ground, and
+    /// nothing else is plastic.
+    #[test]
+    fn every_column_ends_at_the_floor() {
+        for g in worlds() {
+            for (x, z) in grid(&g, 30) {
+                let units = g.units(x, z);
+                let n = units.len;
+                assert_eq!(units.unit[n - 1].rock, r::PLASTIC_ROCK);
+                assert_eq!(units.bottom[n - 1], i64::MIN);
+                assert!(
+                    units.unit[..n - 1]
+                        .iter()
+                        .all(|u| u.rock != r::PLASTIC_ROCK)
+                );
+                let floor = units.bottom[n - 2];
+                let ground = g.elevation().surface(x, z).height;
+                assert!(
+                    floor <= ground - 450,
+                    "({x}, {z}) {}: floor {floor} under ground {ground}",
+                    units.province.name()
+                );
+            }
+        }
+    }
+
+    /// Rocks belong to settings (§2, criterion 6).
+    #[test]
+    fn rocks_are_in_their_settings() {
+        for g in worlds() {
+            for (x, z) in grid(&g, 40) {
+                let units = g.units(x, z);
+                let p = units.province;
+                for (_, u) in units.iter() {
+                    match u.rock {
+                        r::BANDED_IRON | r::STROMATOLITE => assert!(u.age <= Age::Ferrian),
+                        r::FOSSIL_LIMESTONE
+                        | r::FOSSIL_CHALK
+                        | r::FOSSIL_SHALE
+                        | r::FOSSIL_COAL => {
+                            assert!(u.age >= Age::Thalassian, "{u:?}")
+                        }
+                        r::COAL => assert_eq!(u.env, Env::Swamp),
+                        r::ROCK_SALT | r::GYPSUM => assert_eq!(u.env, Env::Evaporite),
+                        r::SERPENTINITE => assert_eq!(p, Province::Suture, "({x}, {z})"),
+                        r::ANDESITE => {
+                            // Only above a subducting plate: on the
+                            // overriding side of an arc's boundary.
+                            let mut over_arc = false;
+                            g.tectonics().column(x, z, |c| {
+                                c.boundaries(|b, over, _| {
+                                    over_arc |= over > 0.0
+                                        && matches!(
+                                            b,
+                                            Boundary::Convergent {
+                                                kind: Convergence::ContinentalArc
+                                                    | Convergence::IslandArc,
+                                                ..
+                                            }
+                                        );
+                                })
+                            });
+                            assert!(
+                                over_arc,
+                                "andesite at ({x}, {z}), {}, off any arc",
+                                p.name()
+                            );
+                        }
+                        _ => {}
+                    }
+                    if u.age == Age::Eoan {
+                        assert!(
+                            !matches!(
+                                u.rock,
+                                r::FOSSIL_LIMESTONE
+                                    | r::FOSSIL_CHALK
+                                    | r::FOSSIL_SHALE
+                                    | r::FOSSIL_COAL
+                            ),
+                            "no life in the Dawn Age"
+                        );
+                    }
+                }
+                // Peridotite comes up on land only as ophiolite.
+                let on_land = g.tectonics().terranes()[g.tectonics().site(x, z).terrane as usize]
+                    .crust
+                    == Crust::Continental;
+                if on_land && units.iter().any(|(_, u)| u.rock == r::PERIDOTITE) {
+                    assert_eq!(p, Province::Suture, "({x}, {z})");
+                }
+            }
+        }
+    }
+
+    /// Lateral continuity (§2): across a platform, shield or basin each
+    /// bed is a sheet — the same bed a few blocks over is nearly as
+    /// thick — and the datum it is measured from is smooth.
+    #[test]
+    fn beds_are_continuous() {
+        let mut compared = 0;
+        for g in worlds() {
+            for (x, z) in grid(&g, 40) {
+                let a = g.units(x, z);
+                if !matches!(
+                    a.province,
+                    Province::Platform | Province::Shield | Province::IntracratonicBasin
+                ) {
+                    continue;
+                }
+                let b = g.units(x + 16, z);
+                // Interiors only: where an arc, a core or a suture strips
+                // the cover from beneath it, beds end — as they should.
+                let interior = |x: i64| {
+                    let w = g.geology().weights(g.elevation(), x, z);
+                    w.arc.max(w.core).max(w.suture) < ARC_ONSET
+                };
+                if b.province != a.province || !interior(x) || !interior(x + 16) {
+                    continue;
+                }
+                // A range front's beds can rise steeply (the hogbacks of
+                // the Front Range), but smoothly: the datum's slope over
+                // one 16-block step is the next one's, give or take.
+                let c = g.units(x + 32, z);
+                let (d1, d2) = (b.datum - a.datum, c.datum - b.datum);
+                assert!(
+                    (d1 - d2).abs() <= 3,
+                    "({x}, {z}): datum {} {} {} — a step",
+                    a.datum,
+                    b.datum,
+                    c.datum
+                );
+                // Bed by bed while the two stacks agree (cycles repeat a
+                // bed's rock, age and setting, so match by place).
+                let thickness = |u: &Units, k: usize| u.bottom[k - 1] - u.bottom[k];
+                for k in 0..a.len.min(b.len) {
+                    let (u, v) = (a.unit[k], b.unit[k]);
+                    if u != v {
+                        break;
+                    }
+                    if k == 0 {
+                        continue; // the top bed runs up to the ground
+                    }
+                    let sheet = !matches!(u.env, Env::Crystalline | Env::Volcanic | Env::Deep);
+                    if !sheet || a.bottom[k] == i64::MIN || b.bottom[k] == i64::MIN {
+                        continue;
+                    }
+                    compared += 1;
+                    let (ta, tb) = (thickness(&a, k), thickness(&b, k));
+                    assert!(
+                        (ta - tb).abs() <= 4,
+                        "({x}, {z}) {:?}: {ta} thick, then {tb} 16 blocks on",
+                        u.rock
+                    );
+                }
+            }
+        }
+        assert!(compared > 500, "compared {compared}");
+    }
+
+    /// Structure matches stress (§2): fold belts fold, platforms lie flat,
+    /// rifts are broken into blocks.
+    #[test]
+    fn folds_in_fold_belts_flat_beds_elsewhere() {
+        let bend = |g: &Generator, x: i64, z: i64| {
+            let d = FOLD_WAVELENGTH as i64 / 4;
+            let mid = g.units(x, z).datum;
+            let avg = (g.units(x - d, z).datum
+                + g.units(x + d, z).datum
+                + g.units(x, z - d).datum
+                + g.units(x, z + d).datum)
+                / 4;
+            (mid - avg).abs() as f64
+        };
+        let (mut fold, mut nf, mut flat, mut nflat) = (0.0, 0, 0.0, 0);
+        let mut faulted = 0;
+        for g in worlds() {
+            for (x, z) in grid(&g, 60) {
+                match g.province(x, z) {
+                    Province::FoldThrustBelt => {
+                        fold += bend(&g, x, z);
+                        nf += 1;
+                    }
+                    Province::Platform | Province::Shield => {
+                        flat += bend(&g, x, z);
+                        nflat += 1;
+                    }
+                    Province::Rift => {
+                        let mut last = g.units(x - 600, z).datum;
+                        for k in 1..150 {
+                            let d = g.units(x - 600 + k * 8, z).datum;
+                            if (d - last).abs() > 20 {
+                                faulted += 1;
+                            }
+                            last = d;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let (fold, flat) = (fold / nf.max(1) as f64, flat / nflat.max(1) as f64);
+        assert!(nf > 20 && nflat > 100, "{nf} fold, {nflat} flat columns");
+        assert!(
+            fold > 3.0 * flat && fold > 15.0,
+            "fold {fold:.1}, flat {flat:.1}"
+        );
+        assert!(faulted > 0, "no fault scarps in any rift");
+    }
+
+    /// A shield is bare old rock; a platform's basement is under cover,
+    /// across an unconformity (the Great Unconformity, §2): sediment on
+    /// crystalline rock, with ages missing between.
+    #[test]
+    fn platforms_lie_on_their_basement_across_a_gap() {
+        let mut platforms = 0;
+        for g in worlds() {
+            for (x, z) in grid(&g, 40) {
+                let units = g.units(x, z);
+                let layers: Vec<Unit> = units.iter().map(|(_, u)| u).filter(layered).collect();
+                // The basement is the last unit above the floor, whatever
+                // it is (a greenstone belt's banded iron was laid in a sea).
+                let basement = layers.len().checked_sub(1);
+                match units.province {
+                    Province::Platform | Province::IntracratonicBasin => {
+                        platforms += 1;
+                        let k = basement.expect("a platform has basement");
+                        assert!(k > 0, "({x}, {z}): a platform has cover");
+                        let (over, under) = (layers[k - 1], layers[k]);
+                        // Laid down, on rock that crystallised: a nonconformity.
+                        assert_ne!(over.env, Env::Crystalline, "({x}, {z})");
+                        assert!(
+                            under.env == Env::Crystalline || under.rock == r::BANDED_IRON,
+                            "({x}, {z})"
+                        );
+                        assert!(under.age <= over.age, "({x}, {z})");
+                    }
+                    Province::Shield => {
+                        // The basement is the last unit above the floor.
+                        let cover = units.len - 2;
+                        let thick = if cover == 0 {
+                            0
+                        } else {
+                            units.datum - units.bottom[cover - 1]
+                        };
+                        assert!(
+                            thick < 60,
+                            "({x}, {z}): a shield under {thick} blocks of cover"
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(platforms > 200);
+    }
+
+    /// The chunk generator's form of a column is the column.
+    #[test]
+    fn strata_are_the_units() {
+        let g = Generator::new(SEEDS[0], WorldShape::DEFAULT);
+        for (x, z) in grid(&g, 12) {
+            let units = g.units(x, z);
+            let strata = Strata::from_units(&units);
+            let (lo, hi) = (units.datum - 1_600, units.datum + 40);
+            for wy in lo..hi {
+                assert_eq!(strata.rock(wy), units.at(wy).rock, "({x}, {wy}, {z})");
+            }
+            for (a, b) in [(lo, hi), (units.datum - 40, units.datum - 9), (-900, -869)] {
+                let mut next = b;
+                strata.runs(a, b, |low, high, rock| {
+                    assert_eq!(high, next);
+                    assert!(low <= high);
+                    for wy in low..=high {
+                        assert_eq!(strata.rock(wy), rock);
+                    }
+                    next = low - 1;
+                });
+                assert_eq!(next, a - 1, "runs cover {a}..={b}");
+                let one = (a..=b).all(|wy| strata.rock(wy) == strata.rock(b));
+                let chalk = matches!(strata.rock(b), r::CHALK | r::FOSSIL_CHALK);
+                assert_eq!(strata.uniform(a, b).is_some(), one && !chalk);
+            }
+        }
+    }
+
+    /// Same seed, same rock, on any lap of the world.
+    #[test]
+    fn the_same_rock_every_time_and_every_lap() {
+        let shape = WorldShape::DEFAULT;
+        let (a, b) = (
+            Generator::new(SEEDS[2], shape),
+            Generator::new(SEEDS[2], shape),
+        );
+        for (x, z) in grid(&a, 16) {
+            let u = a.units(x, z);
+            assert_eq!(u, b.units(x, z));
+            assert_eq!(u, a.units(x + shape.size_x(), z - 2 * shape.size_z()));
+        }
+    }
+
+    #[test]
+    fn a_columns_terrane_is_its_site() {
+        let g = Generator::new(SEEDS[1], WorldShape::DEFAULT);
+        let t = g.tectonics();
+        for (x, z) in grid(&g, 60) {
+            assert_eq!(
+                t.column(x, z, |c| c.terrane()),
+                t.site(x, z).terrane,
+                "({x}, {z})"
+            );
+        }
+    }
+
+    /// Every province in the default world; the smallest has a stated
+    /// minimum (criterion 7): a craton's ground, a passive margin, ocean
+    /// floor and an active margin.
+    #[test]
+    fn provinces_in_every_world() {
+        let found = |g: &Generator| {
+            let mut seen = std::collections::BTreeSet::new();
+            for (x, z) in grid(g, 300) {
+                seen.insert(g.province(x, z));
+            }
+            seen
+        };
+        let g = Generator::new(SEEDS[0], WorldShape::DEFAULT);
+        let seen = found(&g);
+        let missing: Vec<_> = Province::ALL.iter().filter(|p| !seen.contains(p)).collect();
+        assert!(missing.is_empty(), "missing {missing:?}");
+        let small = WorldShape::new(32_768, 32_768).unwrap();
+        for seed in SEEDS {
+            let seen = found(&Generator::new(seed, small));
+            assert!(seen.contains(&Province::Shield) || seen.contains(&Province::Platform));
+            assert!(
+                seen.contains(&Province::PassiveMargin),
+                "{seed:x}: {seen:?}"
+            );
+            assert!(seen.contains(&Province::OceanFloor), "{seed:x}: {seen:?}");
+            assert!(
+                [
+                    Province::ContinentalArc,
+                    Province::IslandArc,
+                    Province::FoldThrustBelt,
+                    Province::OrogenCore
+                ]
+                .iter()
+                .any(|p| seen.contains(p)),
+                "{seed:x}: no active margin: {seen:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn folds_are_a_bit_exact_wave() {
+        assert_eq!(wave(0.0), 1.0);
+        assert_eq!(wave(0.5), -1.0);
+        assert_eq!(wave(1.25), wave(0.25));
+        assert!((wave(0.25)).abs() < 1e-6);
+    }
+}

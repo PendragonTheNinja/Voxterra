@@ -787,16 +787,22 @@ mod tests {
         let mut chunk = Chunk::new_air();
         let mut keys = Vec::new();
         for i in 0..n {
-            chunk.set(LocalPos::new(i as u8, 3, 7), BlockId(i as u16));
+            chunk.set(sampler_pos(i), BlockId(i as u16));
             keys.push(registry.key(BlockId(i as u16)));
         }
         (chunk, keys)
     }
 
+    /// Where the sampler puts block `i`: along a row, wrapping onto the
+    /// next as the registry outgrows one (M16's rocks did).
+    fn sampler_pos(i: usize) -> LocalPos {
+        LocalPos::new((i % 32) as u8, 3, 7 + (i / 32) as u8)
+    }
+
     /// The keys read back along the sampler's row, under `registry`.
     fn keys_in(chunk: &Chunk, registry: &BlockRegistry, n: usize) -> Vec<&'static str> {
         (0..n)
-            .map(|i| registry.key(chunk.get(LocalPos::new(i as u8, 3, 7))))
+            .map(|i| registry.key(chunk.get(sampler_pos(i))))
             .collect()
     }
 
@@ -866,7 +872,8 @@ mod tests {
         let store = WorldStore::open_with_blocks(&dir.0, new_world(1), &now).unwrap();
         let table = decode_block_table(&fs::read(dir.0.join("blocks.table")).unwrap()).unwrap();
         assert_eq!(
-            table, M14_BLOCK_KEYS,
+            table[..M14_BLOCK_KEYS.len()],
+            M14_BLOCK_KEYS,
             "given M14's table, not this build's order"
         );
         let loaded = store.load_chunk(pos).unwrap().unwrap();
@@ -972,7 +979,9 @@ mod tests {
         let on_disk = fs::read(store.chunk_path(pos)).unwrap();
         assert_eq!(on_disk, chunk.serialize(), "no translation: the same bytes");
         let table = fs::read(dir.0.join("blocks.table")).unwrap();
-        assert_eq!(decode_block_table(&table).unwrap(), M14_BLOCK_KEYS);
+        let keys = decode_block_table(&table).unwrap();
+        assert_eq!(keys[..M14_BLOCK_KEYS.len()], M14_BLOCK_KEYS);
+        assert_eq!(keys, registry.keys().collect::<Vec<_>>());
         assert_eq!(
             encode_block_table(&decode_block_table(&table).unwrap()),
             table

@@ -1452,3 +1452,219 @@ mod valley_closeups {
         }
     }
 }
+
+/// Geology's instruments (milestone 16 task 3, criterion 2): the
+/// provinces, the bedrock at the ground, and a cross-section along any
+/// line, as a geologist draws one.
+///
+/// `cargo test -p vox-worldgen --release geology_map -- --ignored
+/// --nocapture` (env as `world_map`), and `cross_section` with
+/// `XS="x0,z0,x1,z1"` and optional `XS_Y="bottom,top"`,
+/// `XS_PX` (pixels along), `XS_VX` (vertical exaggeration, default 4).
+#[cfg(test)]
+mod geology_map {
+    use super::tests::map_world;
+    use super::write_png;
+    use crate::geology::{Province, RockClass, rock_class};
+    use std::collections::BTreeMap;
+    use vox_core::registry::BlockRegistry;
+    use vox_core::{BlockId, SEA_LEVEL_BLOCKS};
+
+    pub(crate) fn province_rgb(p: Province) -> [u8; 3] {
+        match p {
+            Province::Shield => [214, 120, 150],
+            Province::Platform => [236, 220, 150],
+            Province::IntracratonicBasin => [200, 230, 120],
+            Province::PassiveMargin => [150, 210, 220],
+            Province::Rift => [240, 140, 40],
+            Province::ForelandBasin => [196, 170, 100],
+            Province::FoldThrustBelt => [140, 110, 70],
+            Province::OrogenCore => [150, 60, 60],
+            Province::Suture => [20, 120, 60],
+            Province::ContinentalArc => [200, 50, 120],
+            Province::IslandArc => [230, 80, 200],
+            Province::OceanFloor => [40, 70, 130],
+            Province::FloodBasalt => [70, 60, 70],
+            Province::HotspotChain => [255, 230, 0],
+            Province::OldOrogen => [170, 140, 200],
+        }
+    }
+
+    pub(crate) fn rock_rgb(reg: &BlockRegistry, rock: BlockId) -> [u8; 3] {
+        reg.color(rock).map(|c| (c * 255.0).round() as u8)
+    }
+
+    #[test]
+    #[ignore]
+    fn geology_map() {
+        let (g, px, dir) = map_world();
+        let reg = BlockRegistry::default_set();
+        let shape = g.shape();
+        let step = shape.size_x() / px as i64;
+        let n = px as usize;
+        let mut prov = vec![0u8; n * n * 3];
+        let mut rock = vec![0u8; n * n * 3];
+        let mut provinces: BTreeMap<Province, u32> = BTreeMap::new();
+        let mut outcrop: BTreeMap<&'static str, u32> = BTreeMap::new();
+        let mut classes: BTreeMap<String, u32> = BTreeMap::new();
+        let started = std::time::Instant::now();
+        for j in 0..n {
+            for i in 0..n {
+                let (x, z) = (i as i64 * step, j as i64 * step);
+                let units = g.units(x, z);
+                let h = g.surface_height(x, z);
+                let at = units.at(h).rock;
+                let k = (j * n + i) * 3;
+                let land = h > SEA_LEVEL_BLOCKS;
+                let shade = |c: [u8; 3]| -> [u8; 3] {
+                    if land {
+                        c
+                    } else {
+                        c.map(|v| (v as u32 * 3 / 5) as u8)
+                    }
+                };
+                prov[k..k + 3].copy_from_slice(&shade(province_rgb(units.province)));
+                rock[k..k + 3].copy_from_slice(&shade(rock_rgb(&reg, at)));
+                *provinces.entry(units.province).or_default() += 1;
+                if land {
+                    *outcrop.entry(reg.get(at).name).or_default() += 1;
+                    *classes.entry(format!("{:?}", rock_class(at))).or_default() += 1;
+                }
+            }
+        }
+        let total = (n * n) as f64;
+        println!(
+            "seed {:x}, {} blocks, {:.1} s",
+            g.seed(),
+            shape.size_x(),
+            started.elapsed().as_secs_f64()
+        );
+        println!("provinces (share of the world):");
+        for (p, c) in &provinces {
+            println!("  {:<22} {:5.1}%", p.name(), 100.0 * *c as f64 / total);
+        }
+        let land: u32 = classes.values().sum();
+        println!("outcrop on land, by class:");
+        for (c, v) in &classes {
+            println!("  {c:<12} {:5.1}%", 100.0 * *v as f64 / land as f64);
+        }
+        let mut rocks: Vec<_> = outcrop.into_iter().collect();
+        rocks.sort_by_key(|(_, v)| std::cmp::Reverse(*v));
+        println!("outcrop on land, by rock:");
+        for (name, v) in rocks {
+            println!("  {name:<26} {:5.1}%", 100.0 * v as f64 / land as f64);
+        }
+        let _ = RockClass::Other;
+        let t = g.tectonics();
+        let (mut cont, mut crat) = (0u32, 0u32);
+        let mut on_craton: BTreeMap<Province, u32> = BTreeMap::new();
+        for j in 0..n {
+            for i in 0..n {
+                let site = t.site(i as i64 * step, j as i64 * step);
+                let tr = t.terranes()[site.terrane as usize];
+                if tr.crust == crate::tectonics::Crust::Continental {
+                    cont += 1;
+                    crat += u32::from(tr.craton);
+                    if tr.craton {
+                        *on_craton
+                            .entry(g.province(i as i64 * step, j as i64 * step))
+                            .or_insert(0u32) += 1;
+                    }
+                }
+            }
+        }
+        println!(
+            "continental crust {:.1}% of the world, craton {:.1}% of it",
+            100.0 * cont as f64 / total,
+            100.0 * crat as f64 / cont.max(1) as f64
+        );
+        for (p, c) in &on_craton {
+            println!(
+                "  on cratons: {:<22} {:5.1}%",
+                p.name(),
+                100.0 * *c as f64 / crat.max(1) as f64
+            );
+        }
+        for (name, img) in [("provinces", &prov), ("bedrock", &rock)] {
+            let path = dir.join(format!("{name}-{:x}-{}.png", g.seed(), shape.size_x()));
+            write_png(&path, px, px, img).unwrap();
+            println!("wrote {}", path.display());
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn cross_section() {
+        let (g, _, dir) = map_world();
+        let reg = BlockRegistry::default_set();
+        let env = |k: &str| std::env::var(k).ok();
+        let nums =
+            |s: String| -> Vec<i64> { s.split(',').map(|v| v.trim().parse().unwrap()).collect() };
+        let line = nums(env("XS").expect("XS=x0,z0,x1,z1"));
+        let (x0, z0, x1, z1) = (line[0], line[1], line[2], line[3]);
+        let px: usize = env("XS_PX").and_then(|s| s.parse().ok()).unwrap_or(1200);
+        let vx: f64 = env("XS_VX").and_then(|s| s.parse().ok()).unwrap_or(4.0);
+        let len = (((x1 - x0) as f64).powi(2) + ((z1 - z0) as f64).powi(2)).sqrt();
+        let per_px = len / px as f64;
+        let samples: Vec<(i64, i64)> = (0..px)
+            .map(|i| {
+                let t = (i as f64 + 0.5) / px as f64;
+                (
+                    x0 + ((x1 - x0) as f64 * t).round() as i64,
+                    z0 + ((z1 - z0) as f64 * t).round() as i64,
+                )
+            })
+            .collect();
+        let ground: Vec<i64> = samples
+            .iter()
+            .map(|&(x, z)| g.surface_height(x, z))
+            .collect();
+        let (lo, hi) = env("XS_Y").map(nums).map_or_else(
+            || {
+                let top = *ground.iter().max().unwrap();
+                let bottom = *ground.iter().min().unwrap();
+                (bottom - 400, top.max(SEA_LEVEL_BLOCKS) + 40)
+            },
+            |v| (v[0], v[1]),
+        );
+        let per_row = per_px / vx;
+        let rows = (((hi - lo) as f64) / per_row).ceil() as usize;
+        let mut img = vec![0u8; px * rows * 3];
+        let mut legend: BTreeMap<&'static str, [u8; 3]> = BTreeMap::new();
+        for (i, &(x, z)) in samples.iter().enumerate() {
+            let units = g.units(x, z);
+            let prov = super::geology_map::province_rgb(units.province);
+            for row in 0..rows {
+                let y = hi as f64 - (row as f64 + 0.5) * per_row;
+                let wy = y.floor() as i64;
+                let c = if wy > ground[i] {
+                    if wy <= SEA_LEVEL_BLOCKS {
+                        [60, 100, 170]
+                    } else {
+                        [210, 225, 240]
+                    }
+                } else {
+                    let rock = units.at(wy).rock;
+                    legend.insert(reg.get(rock).name, rock_rgb(&reg, rock));
+                    rock_rgb(&reg, rock)
+                };
+                let k = (row * px + i) * 3;
+                img[k..k + 3].copy_from_slice(&c);
+            }
+            // The province as a strip along the top.
+            for row in 0..rows.min(6) {
+                let k = (row * px + i) * 3;
+                img[k..k + 3].copy_from_slice(&prov);
+            }
+        }
+        println!(
+            "section ({x0},{z0}) to ({x1},{z1}), {len:.0} blocks, y {lo}..{hi}, {vx}x vertical"
+        );
+        for (name, c) in &legend {
+            println!("  {name:<26} {c:?}");
+        }
+        let path = dir.join(format!("section-{x0}-{z0}-{x1}-{z1}.png"));
+        write_png(&path, px as u32, rows as u32, &img).unwrap();
+        println!("wrote {}", path.display());
+    }
+}

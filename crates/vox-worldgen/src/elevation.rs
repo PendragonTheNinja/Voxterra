@@ -182,7 +182,7 @@ const RIFT_FLOOR_HALF_WIDTH: f32 = 380.0;
 const RIFT_WALL_HALF_WIDTH: f32 = 800.0;
 const RIFT_DEPTH: (f32, f32) = (30.0, 110.0);
 /// How far a rift's valley may wander from the boundary's line, blocks.
-const RIFT_WANDER: f32 = 900.0;
+pub(crate) const RIFT_WANDER: f32 = 900.0;
 /// The shoulders either side of a rift are pushed up as the floor goes
 /// down, and fall away over the rest of the framework's reach.
 const RIFT_SHOULDER: f32 = 60.0;
@@ -756,6 +756,14 @@ impl Elevation {
             COAST_BLOCKS_PER_UNIT.1
         };
         (inland / per_unit + noise, wander)
+    }
+
+    /// The noise that crinkles coasts and makes rifts wander, in `[-1, 1]`
+    /// (`continent_from`'s second half): geology follows a rift's valley
+    /// with it (ADR-0028). `x`, `z` on any lap.
+    pub(crate) fn wander(&self, x: i64, z: i64) -> f32 {
+        let (x, z) = (self.shape.canonical_x(x), self.shape.canonical_z(z));
+        self.fbm(x, z, &self.coast, &COAST_WEIGHTS)
     }
 
     /// Stage 2 — how rough this region is, in `[0, 1]`, independent of height.
