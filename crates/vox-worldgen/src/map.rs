@@ -1511,6 +1511,74 @@ mod geology_map {
         reg.color(rock).map(|c| (c * 255.0).round() as u8)
     }
 
+    /// Every volcano in the world over its provinces (M17 task 3): a dot
+    /// a kind's colour, sized to the volcano; counts by kind and setting,
+    /// and one of each kind's site, to fly to.
+    #[test]
+    #[ignore]
+    fn volcano_map() {
+        use crate::geology::VolcanoKind as K;
+        let (g, px, dir) = map_world();
+        let shape = g.shape();
+        let step = shape.size_x() / px as i64;
+        let n = px as usize;
+        let mut img = vec![0u8; n * n * 3];
+        for j in 0..n {
+            for i in 0..n {
+                let (x, z) = (i as i64 * step, j as i64 * step);
+                let land = g.elevation().surface(x, z).height > SEA_LEVEL_BLOCKS;
+                let c = province_rgb(g.units(x, z).province);
+                let k = (j * n + i) * 3;
+                let fade = if land { 0.45 } else { 0.2 };
+                img[k..k + 3]
+                    .copy_from_slice(&c.map(|v| (v as f32 * fade + 120.0 * (1.0 - fade)) as u8));
+            }
+        }
+        let geo = g.geology();
+        let all = geo.all_volcanoes(g.elevation());
+        let mut counts: BTreeMap<String, u32> = BTreeMap::new();
+        let mut first: BTreeMap<String, (i64, i64, f32, f32)> = BTreeMap::new();
+        for v in &all {
+            *counts
+                .entry(format!("{:<15} {:?}", v.kind.name(), v.setting))
+                .or_default() += 1;
+            first
+                .entry(format!("{} ({:?})", v.kind.name(), v.setting))
+                .or_insert((v.x, v.z, v.height, v.foot));
+            let c = match v.kind {
+                K::Stratovolcano => [230, 40, 30],
+                K::Caldera => [250, 160, 0],
+                K::Shield => [120, 20, 120],
+                K::CinderCone => [20, 20, 20],
+                K::LavaDome => [255, 255, 255],
+            };
+            let rpx = (v.radius as i64 / step).max(1);
+            let (ci, cj) = (v.x / step, v.z / step);
+            for dj in -rpx..=rpx {
+                for di in -rpx..=rpx {
+                    if di * di + dj * dj > rpx * rpx {
+                        continue;
+                    }
+                    let (pi, pj) = (
+                        (ci + di).rem_euclid(n as i64),
+                        (cj + dj).rem_euclid(n as i64),
+                    );
+                    let k = (pj as usize * n + pi as usize) * 3;
+                    img[k..k + 3].copy_from_slice(&c);
+                }
+            }
+        }
+        let path = dir.join(format!("volcanoes-{:x}-{}.png", g.seed(), shape.size_x()));
+        write_png(&path, px, px, &img).unwrap();
+        println!("{}: {} volcanoes", path.display(), all.len());
+        for (k, v) in &counts {
+            println!("  {k:<32} {v}");
+        }
+        for (k, (x, z, h, foot)) in &first {
+            println!("  a {k} at ({x}, {z}), {h:.0} high on ground at {foot:.0}");
+        }
+    }
+
     /// The bedrock at the ground over a window, close enough to see the
     /// plutons, their aureoles and dikes (M17 task 2):
     /// `WIN=x,z,size` (centre and side in blocks; by default an arc's
@@ -1545,13 +1613,14 @@ mod geology_map {
         let per = size as f64 / px as f64;
         let mut img = vec![0u8; px * px * 3];
         let mut legend: BTreeMap<&'static str, u32> = BTreeMap::new();
-        let heights: Vec<i64> = (0..px * px)
+        let grounds: Vec<_> = (0..px * px)
             .map(|k| {
                 let x = cx - size / 2 + ((k % px) as f64 * per) as i64;
                 let z = cz - size / 2 + ((k / px) as f64 * per) as i64;
-                g.surface_height(x, z)
+                g.ground(x, z)
             })
             .collect();
+        let heights: Vec<i64> = grounds.iter().map(|(s, _)| s.height).collect();
         for k in 0..px * px {
             let x = cx - size / 2 + ((k % px) as f64 * per) as i64;
             let z = cz - size / 2 + ((k / px) as f64 * per) as i64;
@@ -1563,7 +1632,16 @@ mod geology_map {
             let up = heights[j.saturating_sub(1) * px + i.saturating_sub(1)];
             let shade = (1.0 + (up - h) as f64 / per * 0.8).clamp(0.55, 1.3);
             let c = rock_rgb(&reg, rock);
-            let c = if h <= SEA_LEVEL_BLOCKS {
+            let wet = grounds[k].1.level > h
+                && matches!(
+                    grounds[k].1.body,
+                    crate::drainage::Body::Lake
+                        | crate::drainage::Body::River(_)
+                        | crate::drainage::Body::SaltLake
+                );
+            let c = if wet {
+                [70, 120, 190]
+            } else if h <= SEA_LEVEL_BLOCKS {
                 c.map(|v| (v as f64 * 0.5) as u8)
             } else {
                 c.map(|v| (v as f64 * shade).min(255.0) as u8)

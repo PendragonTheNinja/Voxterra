@@ -235,3 +235,28 @@ built* has the numbers):
 - **Edits never overflow a column:** an edit that would is dropped, and
   over the test grid none was. The stack's most is still 33 units.
 
+## As built: task 3 (2026-12-08, generator version 30)
+
+As decided, with these values and corrections (the spec's *Task 3 as
+built* has the numbers):
+
+- **The network sees a crater filled to its rim**, not as it is. The
+  decision gave the volcano its crater's water, but the network still
+  found a caldera's basin at its own scale and made a lake whose cells
+  reached past the rim onto the outer flank. Filled, it makes none, and
+  the volcano's own lake is the only water inside the rim. Its cutting
+  and its channels are held off round the rim.
+- **A caldera sinks below the ground round it.** It is the one landform
+  layer that lowers ground; a collapse is what a caldera is.
+- **Arc volcanoes are moved onto the front** before they are kept: a
+  site climbs the arc's weight, so every arc's front has its volcanoes,
+  and **every plume has its volcano** at the hotspot itself rather than
+  wherever a lattice site falls.
+- **Island volcanoes rise from the sea floor**: an island arc's
+  stratovolcano or caldera, and a shield, are as high as the water is
+  deep and more, so they make islands, not seamounts; along a track some
+  are seamounts.
+- **A cone is built on the higher of the ground and its foot** from the
+  rim inward, so its rim stands at its height or above all the way
+  round, which is what keeps its lake.
+

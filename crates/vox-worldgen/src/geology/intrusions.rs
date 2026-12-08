@@ -116,7 +116,7 @@ pub struct Sill {
 
 /// A lattice of cells whose sites are worked out on first use.
 #[derive(Debug)]
-struct Lattice<T> {
+pub(super) struct Lattice<T> {
     nx: i64,
     nz: i64,
     cell_x: f64,
@@ -125,7 +125,7 @@ struct Lattice<T> {
 }
 
 impl<T> Lattice<T> {
-    fn new(shape: WorldShape, cell: i64) -> Self {
+    pub(super) fn new(shape: WorldShape, cell: i64) -> Self {
         let nx = i64::from(shape.cells_around_x(cell));
         let nz = i64::from(shape.cells_around_z(cell));
         Self {
@@ -137,8 +137,13 @@ impl<T> Lattice<T> {
         }
     }
 
+    /// Cells around each axis.
+    pub(super) fn cells(&self) -> (i64, i64) {
+        (self.nx, self.nz)
+    }
+
     /// The cell holding canonical `(x, z)`.
-    fn cell_of(&self, x: i64, z: i64) -> (i64, i64) {
+    pub(super) fn cell_of(&self, x: i64, z: i64) -> (i64, i64) {
         (
             ((x as f64 / self.cell_x).floor() as i64).rem_euclid(self.nx),
             ((z as f64 / self.cell_z).floor() as i64).rem_euclid(self.nz),
@@ -147,13 +152,13 @@ impl<T> Lattice<T> {
 
     /// Cell `(i, j)`'s sites, any lap, made by `make(i, j)` (canonical) the
     /// first time.
-    fn sites(&self, i: i64, j: i64, make: impl FnOnce(i64, i64) -> Vec<T>) -> &[T] {
+    pub(super) fn sites(&self, i: i64, j: i64, make: impl FnOnce(i64, i64) -> Vec<T>) -> &[T] {
         let (i, j) = (i.rem_euclid(self.nx), j.rem_euclid(self.nz));
         self.cells[(j * self.nx + i) as usize].get_or_init(|| make(i, j).into_boxed_slice())
     }
 
     /// A point in cell `(i, j)` from a hash: canonical blocks.
-    fn point(&self, i: i64, j: i64, h: u64) -> (i64, i64) {
+    pub(super) fn point(&self, i: i64, j: i64, h: u64) -> (i64, i64) {
         let fx = (h & 0xFFFF) as f64 / 65_536.0;
         let fz = ((h >> 16) & 0xFFFF) as f64 / 65_536.0;
         (
@@ -172,11 +177,11 @@ pub struct Intrusions {
 }
 
 /// A hash's bits as a share in `[0, 1)`.
-fn unit_f(h: u64, shift: u32) -> f32 {
+pub(super) fn unit_f(h: u64, shift: u32) -> f32 {
     ((h >> shift) & 0xFFFF) as f32 / 65_536.0
 }
 
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
+pub(super) fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
@@ -191,7 +196,7 @@ impl Intrusions {
 }
 
 impl Geology {
-    fn cell_hash(&self, salt: u64, i: i64, j: i64, k: u64) -> u64 {
+    pub(super) fn cell_hash(&self, salt: u64, i: i64, j: i64, k: u64) -> u64 {
         mix64(
             self.seed
                 ^ salt
@@ -203,7 +208,7 @@ impl Geology {
 
     /// The strike of a boundary at a point: along it, across the gradient
     /// of a weight's distance from it.
-    fn strike(
+    pub(super) fn strike(
         &self,
         elevation: &Elevation,
         x: i64,

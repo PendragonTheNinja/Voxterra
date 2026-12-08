@@ -490,7 +490,16 @@ pub enum DrainageSource {
 ///   merged away). A chunk wholly of rock varies a pegmatite shell's
 ///   blocks as `block_at` does (fixed within version 29, before any world
 ///   was made with it); the LOD shows the shell as granite.
-pub const GENERATOR_VERSION: u32 = 29;
+///   30 — M17 task 3: volcanoes (ADR-0029 §5), a landform layer before the
+///   drainage network. Stratovolcanoes along every arc's front (islands
+///   where the arc is at sea), calderas with lakes where it rains, a
+///   shield or a caldera over every plume and shields along its track,
+///   cinder-cone fields in rifts and flood basalts, lava domes; gullied,
+///   lobed flanks. Inside, flows and ash parallel to the slopes over a
+///   conduit to the floor; a caldera's floor sinks below the ground round
+///   it. The network neither cuts nor floods inside a crater's rim. Sandy
+///   beaches on volcanic rock are black.
+pub const GENERATOR_VERSION: u32 = 30;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -676,7 +685,8 @@ impl Generator {
     /// so no water is left held by air, and rivers keep to the interdunes.
     pub fn ground(&self, wx: i64, wz: i64) -> (elevation::Surface, Water) {
         let (base, mut s, _) = self.landformed(wx, wz);
-        s.height = self.drainage().erode(wx, wz, s.height);
+        let cone = self.geology().cone(&self.elevation, wx, wz, base.height);
+        s.height = self.erode(wx, wz, s.height, cone);
         let (h, water) = self.drainage().shape_column(
             wx,
             wz,
@@ -684,7 +694,30 @@ impl Generator {
             |x, z, l| self.elevation.meander_warp(x, z, l),
             |x, z| self.eroded_surface(x, z).height,
         );
-        let (h, water) = self.lowlands(wx, wz, h, water, true);
+        let (mut h, mut water) = self.lowlands(wx, wz, h, water, true);
+        // Round a crater, channels are held off as the network's cutting
+        // is: its rim must hold its lake (M17 task 3).
+        if let Some(c) = cone
+            && c.erosion < 1.0
+            && h < s.height
+        {
+            h = s.height - ((s.height - h) as f32 * c.erosion).round() as i64;
+        }
+        // A crater or caldera is the volcano's: its own lake or none, never
+        // the network's water.
+        if let Some(c) = cone
+            && c.volcano.in_crater(c.d)
+        {
+            h = h.max(s.height);
+            water = match self.crater_lake(&c.volcano) {
+                Some(level) if h < level => Water {
+                    level,
+                    body: Body::Lake,
+                    near: None,
+                },
+                _ => Water::DRY,
+            };
+        }
         s.height = h;
         if water.body == Body::Dry && h > 0 {
             let sand = self.dune_sand(wx, wz, base, water.near);
@@ -748,7 +781,16 @@ impl Generator {
             &self.elevation,
             |x, z| {
                 let (base, s, _, flood) = self.landformed_flood(x, z);
-                (s.height, flood, self.ice_weight(x, z, base))
+                // A crater is the volcano's, and holds its own water: the
+                // network sees it filled to its rim, so makes no lake of
+                // it whose cells would reach past the rim (M17 task 3).
+                let h = match self.geology().cone(&self.elevation, x, z, base.height) {
+                    Some(c) if c.volcano.in_crater(c.d) => {
+                        s.height.max(c.volcano.rim().ceil() as i64)
+                    }
+                    _ => s.height,
+                };
+                (h, flood, self.ice_weight(x, z, base))
             },
             self.climate(),
             self.shape,
@@ -790,6 +832,11 @@ impl Generator {
             formed.height += h.round() as i64;
             formed.dome = h.round() as i64;
             formed.rock = true;
+        }
+        // Volcanoes (M17 task 3), on the base ground their pile lies on
+        // (`geology::Geology::erupt`).
+        if let Some(c) = self.geology().cone(&self.elevation, wx, wz, base.height) {
+            formed.height += c.add.round() as i64;
         }
         (base, formed, part, flood)
     }
@@ -934,6 +981,9 @@ impl Generator {
         let (s, w) = self.ground(wx, wz);
         if s.sand == 0 {
             let base = self.elevation.surface(wx, wz);
+            if let Some(c) = self.geology().cone(&self.elevation, wx, wz, base.height) {
+                return Some(c.volcano.kind.name());
+            }
             if w.body == Body::Dry && !s.rock && self.ridges(wx, wz, base, w.near) >= 3 {
                 return Some("dissected hills");
             }
@@ -1140,9 +1190,32 @@ impl Generator {
     /// The elevation field cut by the erosion stage, before rivers shape
     /// it: the ground the drainage network was built on.
     pub fn eroded_surface(&self, wx: i64, wz: i64) -> elevation::Surface {
-        let mut s = self.landformed(wx, wz).1;
-        s.height = self.drainage().erode(wx, wz, s.height);
+        let (base, mut s, _) = self.landformed(wx, wz);
+        let cone = self.geology().cone(&self.elevation, wx, wz, base.height);
+        s.height = self.erode(wx, wz, s.height, cone);
         s
+    }
+
+    /// The drainage network's cutting at a column, held off round a
+    /// volcano's crater (M17 task 3): its rim must hold its lake.
+    fn erode(&self, wx: i64, wz: i64, h: i64, cone: Option<geology::Cone>) -> i64 {
+        let cut = self.drainage().erode(wx, wz, h);
+        match cone {
+            Some(c) if cut < h && c.erosion < 1.0 => {
+                h - ((h - cut) as f32 * c.erosion).round() as i64
+            }
+            _ => cut,
+        }
+    }
+
+    /// A volcano's crater or caldera lake, where its climate keeps one
+    /// filled: rain at its rim at least Köppen's aridity threshold. The
+    /// level is below its rim, which it stands under all the way round.
+    fn crater_lake(&self, v: &geology::Volcano) -> Option<i64> {
+        let level = v.lake?;
+        let (sea_c, precip) = self.climate().sample(v.x, v.z);
+        let t = climate::temperature_at(sea_c, v.rim() as i64);
+        (precip >= biome::aridity_threshold(t)).then(|| level.floor() as i64)
     }
 
     /// A column's surface, climate and biome (M13): the single place they
@@ -1211,6 +1284,12 @@ impl Generator {
         });
         if block == blocks::STONE {
             geology::rock_at(strata, x, wy, z)
+        } else if block == vox_core::registry::SAND
+            && col.biome == biome::Biome::SandBeach
+            && geology::rock_class(strata.rock(col.surface.height)) == geology::RockClass::Volcanic
+        {
+            // A beach worn from lava is black (Hawaii's, Iceland's).
+            vox_core::registry::BLACK_SAND
         } else {
             block
         }
@@ -1655,6 +1734,89 @@ mod tests {
         for p in LocalPos::iter() {
             assert_eq!(a.get(p), b.get(p), "nondeterministic at {p:?}");
         }
+    }
+
+    /// A beach worn from lava is black sand, and only such a beach (M17
+    /// task 3): a sandy beach's top is black where its bedrock is
+    /// volcanic.
+    #[test]
+    fn volcanic_beaches_are_black() {
+        let (mut black, mut pale) = (0, 0);
+        for seed in [0x7e22ac0de_u64, 0x51DE_0001, 0x0BAD_5EED] {
+            let g = Generator::new(seed, WorldShape::DEFAULT);
+            let step = g.shape().size_x() / 400;
+            for k in 0..400 * 400 {
+                let (x, z) = ((k % 400) * step + 3, (k / 400) * step + 7);
+                let col = g.column(x, z);
+                if col.biome != biome::Biome::SandBeach || col.water.body != Body::Dry {
+                    continue;
+                }
+                let h = col.surface.height;
+                let top = g.block_at(x, h, z);
+                let volcanic =
+                    geology::rock_class(g.units(x, z).at(h).rock) == geology::RockClass::Volcanic;
+                if volcanic {
+                    black += 1;
+                    assert_eq!(top, vox_core::registry::BLACK_SAND, "({x}, {z})");
+                } else {
+                    pale += 1;
+                    assert_ne!(top, vox_core::registry::BLACK_SAND, "({x}, {z})");
+                }
+            }
+        }
+        eprintln!("{black} black beaches, {pale} pale");
+        // Beaches are a few blocks wide: a coarse grid finds few of them.
+        assert!(black >= 4 && pale >= 40, "{black} black, {pale} pale");
+    }
+
+    /// A crater or caldera lake holds its water within its rim (M17
+    /// criterion 5): every column of it has, on each side, the same lake
+    /// or ground at least as high as its surface. And a volcano's crater
+    /// has no water from the drainage network.
+    #[test]
+    fn crater_lakes_hold_their_water() {
+        let (mut lakes, mut checked) = (0, 0);
+        for seed in [0x7e22ac0de_u64, 0x51DE_0001, 0x0BAD_5EED] {
+            let g = Generator::new(seed, WorldShape::DEFAULT);
+            for v in g.geology().all_volcanoes(g.elevation()) {
+                let Some(level) = g.crater_lake(&v) else {
+                    continue;
+                };
+                lakes += 1;
+                if lakes > 30 {
+                    break;
+                }
+                let r = v.crater as i64 + 2;
+                let step = (r / 40).max(1) as usize;
+                for dz in (-r..=r).step_by(step) {
+                    for dx in (-r..=r).step_by(step) {
+                        let (x, z) = (v.x + dx, v.z + dz);
+                        let (s, w) = g.ground(x, z);
+                        if w.body != Body::Lake || w.level != level {
+                            continue;
+                        }
+                        checked += 1;
+                        assert!(s.height < level, "({x}, {z})");
+                        for (ox, oz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                            let (sn, wn) = g.ground(x + ox, z + oz);
+                            assert!(
+                                (wn.body == Body::Lake && wn.level == level) || sn.height >= level,
+                                "({x}, {z}) {:?}: the lake at {level} leaks past ({}, {}) at {}",
+                                v.kind,
+                                x + ox,
+                                z + oz,
+                                sn.height
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("{lakes} crater lakes, {checked} columns checked");
+        assert!(
+            lakes >= 5 && checked > 500,
+            "{lakes} lakes, {checked} columns"
+        );
     }
 
     /// A granite's pegmatite pods are the same block in a chunk made
@@ -2176,6 +2338,15 @@ mod tests {
             for i in (0..nx).step_by(5) {
                 let x = ((i as f64 + 0.5) * cw).floor() as i64;
                 let z = ((j as f64 + 0.5) * ch).floor() as i64;
+                // Round a crater the volcano holds the network's cutting
+                // off its rim (M17 task 3): there the two differ by design.
+                let base = g.elevation.surface(x, z).height;
+                if g.geology()
+                    .cone(&g.elevation, x, z, base)
+                    .is_some_and(|c| c.erosion < 1.0)
+                {
+                    continue;
+                }
                 assert_eq!(i64::from(d.cell(i, j).0), g.eroded_surface(x, z).height);
             }
         }
@@ -2486,8 +2657,13 @@ mod tests {
                 let (x, z) = (i * 683 + 5, j * 683 + 9);
                 let (base, formed, part) = g.landformed(x, z);
                 let Some(part) = part else {
-                    // Only moraines and drumlins, which raise.
-                    assert!(formed.height >= base.height);
+                    // Only moraines, drumlins and volcanoes, which raise,
+                    // but for a caldera's floor (M17 task 3).
+                    let caldera = g
+                        .geology()
+                        .cone(&g.elevation, x, z, base.height)
+                        .is_some_and(|c| c.volcano.kind == geology::VolcanoKind::Caldera);
+                    assert!(formed.height >= base.height || caldera, "({x}, {z})");
                     continue;
                 };
                 assert!(
@@ -3586,7 +3762,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (29, 0xa4ea_5b81_ef3a_df18);
+        const PINNED: (u32, u64) = (30, 0x2492_c210_de6e_e0dc);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

@@ -32,7 +32,9 @@
 use std::sync::OnceLock;
 
 mod intrusions;
+mod volcanoes;
 pub use intrusions::{Dike, Intrusions, PEGMATITE_SHELL, Pluton, Sill, edit, older};
+pub use volcanoes::{Cone, Kind as VolcanoKind, Setting as VolcanoSetting, Volcano, Volcanoes};
 
 use vox_core::registry as r;
 use vox_core::{BlockId, WorldShape};
@@ -309,7 +311,7 @@ pub fn grade_of(rock: BlockId) -> u8 {
 
 /// The most units a column holds, the floor included: M16's beds, split
 /// at isograds and by intrusions (ADR-0029 §7).
-pub const MAX_UNITS: usize = 40;
+pub const MAX_UNITS: usize = 48;
 /// The most units the stack is built with before heat edits it: M16's
 /// limit, so a column no heat reaches is as M16 laid it.
 const BUILT_UNITS: usize = 28;
@@ -515,6 +517,8 @@ pub struct Params {
     /// keeps (ADR-0029 §7): 1 is the design's.
     pub pluton_density: f32,
     pub dike_density: f32,
+    /// Scales how many volcanoes a setting keeps (ADR-0029 §7).
+    pub volcano_density: f32,
 }
 
 impl Default for Params {
@@ -527,6 +531,7 @@ impl Default for Params {
             grade_depth: 300.0,
             pluton_density: 1.0,
             dike_density: 1.0,
+            volcano_density: 1.0,
         }
     }
 }
@@ -637,6 +642,10 @@ pub struct Geology {
     fold_phase: LandformNoise,
     /// Plutons, dikes and sills, their lattices filled as columns ask.
     intrusions: OnceLock<Intrusions>,
+    /// Volcanoes, the same way (M17 task 3).
+    volcanoes: OnceLock<Volcanoes>,
+    /// The direction noise a cone's gullies follow.
+    gullies: LandformNoise,
 }
 
 /// The smooth weights a column's stack is built from (module docs, 1).
@@ -725,6 +734,8 @@ impl Geology {
             banding: n(420, 8),
             fold_phase: n(6_000, 9),
             intrusions: OnceLock::new(),
+            volcanoes: OnceLock::new(),
+            gullies: n(45, 10),
         }
     }
 
@@ -1168,6 +1179,7 @@ impl Geology {
         let mut units = b.finish(province);
         metamorphose(&mut units, w, self.params.grade_depth);
         self.intrude(elevation, x, z, &mut units);
+        self.erupt(elevation, x, z, &mut units);
         units
     }
 
@@ -1425,7 +1437,10 @@ fn compressional(w: &mut Weights, over: f32, fade: f32, strength: f32, lower: bo
     let heat = if far < core_hw {
         CORE_EDGE_HEAT + (AXIS_HEAT - CORE_EDGE_HEAT) * (1.0 - far / core_hw)
     } else if far < bhw {
-        CORE_EDGE_HEAT * ((bhw - far) / (bhw - core_hw)).powf(1.5)
+        // To the 1.5 power, as `u·√u`: `powf` is the platform's and may
+        // differ in its last bit between machines; `sqrt` is exact.
+        let u = (bhw - far) / (bhw - core_hw);
+        CORE_EDGE_HEAT * u * u.sqrt()
     } else {
         0.0
     };
@@ -2040,6 +2055,11 @@ mod tests {
                 if u.env != Env::Intrusive || !matches!(u.rock, r::DOLERITE | r::ANDESITE) {
                     continue;
                 }
+                // A volcano's conduit is a pipe, not a sheet.
+                let ground = g.elevation().surface(x, z).height;
+                if g.geology().cone(g.elevation(), x, z, ground).is_some() {
+                    continue;
+                }
                 // Halfway up the dike, the same height in every column.
                 let y = units.bottom[k] + 1;
                 let run = |dx: i64, dz: i64| {
@@ -2060,6 +2080,153 @@ mod tests {
             }
         }
         assert!(dikes > 20, "{dikes} dikes");
+    }
+
+    /// Volcanoes are where Earth puts them (M17 criterion 5): each kind
+    /// only in its settings, with its setting's rock; every plume has one.
+    #[test]
+    fn volcanoes_where_earth_puts_them() {
+        use VolcanoKind as K;
+        use VolcanoSetting as S;
+        let mut kinds = std::collections::BTreeMap::new();
+        for g in worlds() {
+            let geo = g.geology();
+            let all = geo.all_volcanoes(g.elevation());
+            for v in &all {
+                *kinds.entry(v.kind).or_insert(0u32) += 1;
+                let w = geo.weights(g.elevation(), v.x, v.z);
+                let arc = w.arc.max(w.island_arc) > 0.5;
+                let ok = match (v.kind, v.setting) {
+                    (K::Stratovolcano, S::ContinentalArc | S::IslandArc) => arc,
+                    (K::Caldera, S::ContinentalArc | S::IslandArc) => arc,
+                    (K::Caldera, S::Plume) => w.continental,
+                    (K::Shield, S::Plume) => !w.continental || v.foot <= 0.0,
+                    (K::Shield, S::Track) => w.track > 0.5 && !w.continental,
+                    (K::CinderCone, S::Rift) => w.rift > 0.5,
+                    (K::CinderCone, S::FloodBasalt) => w.track > 0.4,
+                    (K::CinderCone, S::Plume) => w.plume > 0.3,
+                    (K::LavaDome, S::ContinentalArc) => w.arc > 0.5 && w.continental,
+                    (K::LavaDome, S::Plume) => w.plume > 0.4 && w.continental,
+                    _ => false,
+                };
+                assert!(ok, "{v:?} out of its setting");
+                let rocks: &[BlockId] = match v.kind {
+                    K::Stratovolcano if v.setting == S::IslandArc => &[r::ANDESITE],
+                    K::Stratovolcano => &[r::ANDESITE, r::DACITE],
+                    K::Caldera => &[r::RHYOLITE],
+                    K::Shield | K::CinderCone => &[r::BASALT],
+                    K::LavaDome => &[r::DACITE, r::RHYOLITE],
+                };
+                assert!(rocks.contains(&v.flow), "{v:?}");
+            }
+            for h in g.tectonics().hotspots() {
+                assert!(
+                    all.iter().any(|v| v.setting == S::Plume
+                        && matches!(v.kind, K::Shield | K::Caldera)
+                        && (v.x, v.z) == (h.x, h.z)),
+                    "no volcano over the plume at ({}, {})",
+                    h.x,
+                    h.z
+                );
+            }
+        }
+        eprintln!("{kinds:?}");
+        for k in K::ALL {
+            assert!(kinds.get(&k).copied().unwrap_or(0) >= 4, "too few {k:?}");
+        }
+    }
+
+    /// Every arc has its volcanoes (M17 criterion 5): along the front a
+    /// volcano is never far, a few kilometres apart as Earth's are at this
+    /// scale.
+    #[test]
+    fn every_arc_has_volcanoes() {
+        let (mut on, mut near) = (0u32, 0u32);
+        for g in worlds() {
+            let geo = g.geology();
+            let arcs: Vec<Volcano> = geo
+                .all_volcanoes(g.elevation())
+                .into_iter()
+                .filter(|v| {
+                    matches!(
+                        v.setting,
+                        VolcanoSetting::ContinentalArc | VolcanoSetting::IslandArc
+                    ) && v.kind != VolcanoKind::LavaDome
+                })
+                .collect();
+            for (x, z) in grid(&g, 300) {
+                let w = geo.weights(g.elevation(), x, z);
+                if w.arc.max(w.island_arc) < 0.8 {
+                    continue;
+                }
+                on += 1;
+                let close = arcs.iter().any(|v| {
+                    let dx = g.shape().delta_x(v.x, x) as f64;
+                    let dz = g.shape().delta_z(v.z, z) as f64;
+                    dx * dx + dz * dz < 8_000.0 * 8_000.0
+                });
+                near += u32::from(close);
+            }
+        }
+        let share = f64::from(near) / f64::from(on);
+        eprintln!("{near} of {on} arc columns within 8 km of a volcano");
+        assert!(on > 500 && share > 0.9, "{share:.3}");
+    }
+
+    /// A volcano's pile (ADR-0029 §5): above the ground it stands on, its
+    /// own young rock; its flows and ash parallel to its slopes, so going
+    /// down the middle of a cone's flank meets them in turn.
+    #[test]
+    fn volcanoes_stand_on_their_pile() {
+        let mut piles = 0;
+        for g in worlds().into_iter().take(2) {
+            let geo = g.geology();
+            let plain = Geology::with_params(
+                g.seed(),
+                g.shape(),
+                g.tectonics(),
+                Params {
+                    volcano_density: 0.0,
+                    ..Params::default()
+                },
+            );
+            for v in geo.all_volcanoes(g.elevation()) {
+                if v.kind == VolcanoKind::Caldera {
+                    continue;
+                }
+                // Half-way down its flank, east of the summit.
+                let x = v.x + (v.crater + 0.5 * (v.radius - v.crater)) as i64;
+                let ground = g.elevation().surface(x, v.z).height;
+                let Some(cone) = geo.cone(g.elevation(), x, v.z, ground) else {
+                    continue;
+                };
+                if cone.volcano != v || cone.add < 8.0 {
+                    continue;
+                }
+                piles += 1;
+                let units = g.units(x, v.z);
+                let top = ground + cone.add.round() as i64;
+                for y in ground + 1..=top {
+                    let u = units.at(y);
+                    assert!(
+                        u.age == Age::Nivean && u.env == Env::Volcanic,
+                        "{v:?} at {y}: {u:?}"
+                    );
+                }
+                // Its rock: the flows' and the ash's, and the skin's.
+                let rocks: Vec<BlockId> = (ground + 1..=top).map(|y| units.at(y).rock).collect();
+                assert!(
+                    rocks.contains(&v.flow) || rocks.contains(&v.ash),
+                    "{v:?}: {rocks:?}"
+                );
+                // Below it, the ground it stands on, as it was.
+                let was = plain.units(g.elevation(), x, v.z);
+                for y in [ground, ground - 10, ground - 100] {
+                    assert_eq!(units.at(y), was.at(y), "{v:?} at {y}");
+                }
+            }
+        }
+        assert!(piles > 100, "{piles}");
     }
 
     /// Metamorphism has a geography (ADR-0029 §2, M17 criterion 3): in

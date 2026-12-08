@@ -133,6 +133,8 @@ or around any of this (milestone 20), or rock resistance in erosion
    insides and surface; crater and caldera lakes; volcanic soils and
    black sand; the LOD. New rocks: dacite, rhyolite, obsidian, tuff,
    pumice, scoria, volcanic ash, black sand. One generator version.
+   **Built 2026-12-08 (`GENERATOR_VERSION` 30)** — see *Task 3 as
+   built*.
 4. **Hot springs and fumaroles**: where, and their deposits. New blocks:
    travertine, sinter, sulphur. One generator version.
 5. **Every world, the gallery, the retrospective draft.**
@@ -273,6 +275,76 @@ or around any of this (milestone 20), or rock resistance in erosion
   against 0.75 (v29); the outline's noise is computed only where a
   pluton may reach. Strata are cached per chunk column, so that is a
   quarter of a millisecond for a chunk column's whole stack.
+
+## Task 3 as built (2026-12-08)
+
+- **Where it lives.** `geology/volcanoes.rs`. Four lattices tiled with
+  the world (arc volcanoes and hotspot volcanoes a cell per 4 000 blocks,
+  lava domes 2 500, cinder cones 1 200), filled on first use as the
+  intrusions' are. `Geology::cone` gives a column's volcano and how much
+  it raises the ground; `Generator::landformed_flood` adds it after the
+  inselbergs, so the drainage network, the chunks and the LOD all see
+  the same cones. `Geology::erupt` puts the pile into the column's units
+  after the intrusions.
+- **Where:** an arc's site climbs the arc's weight onto the front before
+  it is judged, so a cell an arc crosses anywhere has its volcano on it:
+  98% of arc columns (weight ≥ 0.8) are within 8 km of one
+  (`every_arc_has_volcanoes`). Every hotspot has its volcano over it, a
+  shield at sea and a caldera on a continent (Yellowstone); track cells
+  keep a shield 60% of the time. Cinder cones: rifts, flood basalts and
+  round plumes. Lava domes: continental arcs and continental hotspots.
+  In the default world: 158 stratovolcanoes, 14 calderas, 9 shields,
+  261 cinder cones, 27 lava domes.
+- **Shapes** (integer and half powers only, so every machine agrees):
+  - stratovolcano 150–420 above its foot (on an island arc, from the sea
+    floor to 80–320 above the sea), concave, `h·u^1.5`, a crater a tenth
+    of its radius, 15–40 deep;
+  - caldera: a rim 60–150 high round a basin 400–900 across, a sheer
+    inner wall, the floor 30–120 *below* the ground round it, a lake
+    35–85% full where it rains, a lava dome on the floor six times in
+    ten;
+  - shield 1–3 km in radius, convex, a summit pit;
+  - cinder cone 20–70 high, straight-sided, a bowl crater;
+  - lava dome 30–90 high, steep and round-topped.
+  Gullies cut a stratovolcano's flanks (12% of its height) and a
+  shield's and a caldera's less; every cone but the small ones is
+  stretched or shrunk by direction, ±18%, crater and rim with it.
+- **Built on the ground:** the pile is laid on the higher of the ground
+  and the volcano's foot from the rim inward, the ground alone at its
+  edge, so a cone on a slope fills its low side and its rim is at
+  least `Volcano::rim` all the way round.
+- **The crater's water.** The drainage network sees each crater filled
+  to its rim, so it makes no lake of it (the first run's caldera grew a
+  square network lake on its outer flank); inside the rim the network's
+  water is replaced by the volcano's lake or nothing, and its cutting and
+  its channels are held off to 1.15–1.6 crater radii. A crater lake
+  stands where the rain at the rim reaches Köppen's aridity threshold.
+  `crater_lakes_hold_their_water`: in three worlds, 33 crater lakes,
+  140 563 columns, each side the same lake or ground at least its level;
+  letting the network cut inside the rim fails it.
+- **Inside:** above the ground it stands on, a stratovolcano is flows
+  (andesite, a continental one's often dacite) and tuff in turn, each a
+  sixth of its height, counted down from its surface so they lie
+  parallel to its slopes, under 3 blocks of ash; a shield, basalt flows
+  with partings of scoria; a cinder cone scoria under ash; a dome dacite
+  or rhyolite under obsidian; a caldera's rim tuff and rhyolite under
+  pumice, its floor tuff. A conduit of its rock runs from the floor to
+  the crater. All Nivean. `volcanoes_stand_on_their_pile` checks that the
+  pile is young and its own and that the ground under it is as it was.
+- **Black sand:** a sandy beach on volcanic bedrock is black
+  (`volcanic_beaches_are_black`).
+- **Instruments:** `volcano_map` (new) draws every volcano and lists
+  them by kind and setting with one of each to fly to; `bedrock_window`
+  now draws rivers and lakes. The readout names the kind ("stratovolcano").
+- **Cost:** a mask of 512-block tiles, each worked out once, says
+  whether any volcano reaches it, so most columns pay one lookup.
+  `ground()` 0.84 µs a column (v28 0.81), the column function 0.78
+  (v29 0.75), release, best of three.
+- **Also:** the heat field's `powf(1.5)` (task 1) is now `u·√u`: `powf`
+  is the platform's, and the fingerprint must agree on every machine
+  (output unchanged here). Two `log10` calls in the drainage network
+  (M14) are the same kind of risk; they have held so far, and are left
+  for the owner's native run to confirm.
 
 ## Non-goals
 
