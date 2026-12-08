@@ -1773,6 +1773,65 @@ mod tests {
     }
 
     /// Same seed, same rock, on any lap of the world.
+    /// The same bed on both walls of a valley (criterion 5, §2): the datum
+    /// is the base terrain's envelope, which knows nothing of the valleys
+    /// cut later, so a bed exposed on one wall is the same bed on the other
+    /// at the same depth below the datum — where the dip puts it, not where
+    /// the valley does. Pairs of columns 64 apart with ground at least 16
+    /// above the lowest ground between them; the bed 8 above that floor on
+    /// one wall, looked for on the other near its structural depth: within
+    /// 4 blocks, and an eighth of its depth more, since every bed above it
+    /// thickens or thins a little across the gap. Crystalline basement is
+    /// not bedded and is left out.
+    #[test]
+    fn the_same_bed_on_both_walls_of_a_valley() {
+        let g = Generator::new(0x0007_E22A_C0DE, WorldShape::DEFAULT);
+        let geology = g.geology();
+        let (mut valleys, mut same) = (0u32, 0u32);
+        let mut offsets = [0u32; 4];
+        let mut differ = Vec::new();
+        for (x, z) in grid(&g, 320) {
+            for (dx, dz) in [(64i64, 0i64), (0, 64)] {
+                let wall = |t: i64| g.surface(x + dx * t / 64, z + dz * t / 64).height;
+                let floor = (8..=56).step_by(4).map(wall).min().expect("samples");
+                let (a, b) = (wall(0), wall(64));
+                if floor < vox_core::SEA_LEVEL_BLOCKS || a < floor + 16 || b < floor + 16 {
+                    continue;
+                }
+                let y = floor + 8;
+                let ua = geology.units(g.elevation(), x, z);
+                let bed = ua.at(y);
+                if matches!(bed.env, Env::Crystalline | Env::Deep | Env::OceanCrust) {
+                    continue;
+                }
+                let ub = geology.units(g.elevation(), x + dx, z + dz);
+                let yb = y + ub.datum - ua.datum;
+                let reach = 4 + (ua.datum - y).max(0) / 8;
+                let off = (0..=reach).find(|&d| {
+                    [yb + d, yb - d].iter().any(|&h| {
+                        let u = ub.at(h);
+                        (u.rock, u.age) == (bed.rock, bed.age)
+                    })
+                });
+                valleys += 1;
+                offsets[off.map_or(3, |d| (d as usize).min(4) / 2)] += 1;
+                if off.is_some() {
+                    same += 1;
+                } else if differ.len() < 6 {
+                    differ.push((x, z, dx, dz, y, ua.province));
+                }
+            }
+        }
+        eprintln!(
+            "{same} of {valleys} valleys show one bed on both walls; offset 0-1, 2-3, 4+, none: {offsets:?}"
+        );
+        assert!(valleys >= 100, "only {valleys} valleys");
+        assert!(
+            same * 100 >= valleys * 97,
+            "{same} of {valleys} valleys show one bed on both walls; e.g. {differ:?}"
+        );
+    }
+
     #[test]
     fn the_same_rock_every_time_and_every_lap() {
         let shape = WorldShape::DEFAULT;

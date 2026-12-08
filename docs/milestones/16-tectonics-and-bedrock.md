@@ -171,7 +171,8 @@ caves, ore, or rock's effect on erosion (milestones 17–20).
 3. **Provinces and ages**; the bedrock map; the cross-section tool.
    **Built 2026-12-08** (ADR-0028, proposed) — see *Task 3 as built*.
 4. **Strata in the chunks**: datum, structure, units; the engine's
-   hidden-opaque-chunk shortcut; the bench.
+   hidden-opaque-chunk shortcut; the bench. **Built 2026-12-08
+   (`GENERATOR_VERSION` 26)** — see *Task 4 as built*.
 5. **The surface**: soil profiles over real rock (M13's "stone beneath"
    becomes the unit there); bare rock on cliffs, peaks and deserts; the
    LOD.
@@ -302,6 +303,47 @@ generated.
   belts, so the Ferrian belts round them count as shield too).
 
 Gallery: `task3-provinces-bedrock-*`, `task3-sections-*`.
+
+## Task 4 as built (2026-12-08)
+
+Rock is in the chunks: `GENERATOR_VERSION` 26 (ADR-0028 §§4–5).
+
+- **Stone becomes the rock.** `materials::block_in` is unchanged; the
+  generator replaces every `stone` it returns, and every block below the
+  soil profiles, with the column's rock at that height
+  (`geology::rock_at`: the bed, and flint in chalk). The same rule in
+  `generate_chunk`, `block_at` and the LOD's top block, so near and far
+  agree and every chunk still equals `block_at` block for block. Stone is
+  no longer generated (`no_stone_is_generated`).
+- **The strata are cached with the ground.** A chunk column's 1 024
+  stacks are worked out the first time one of its chunks meets rock and
+  kept with its ground in `GroundCache` (`ColumnGround::strata`): 0.42 ms
+  a chunk column, release. Surface chunks of a column cost 1.71 ms (1.21
+  before; `generation_cost`).
+- **Buried chunks.** One rock throughout when no bed boundary crosses
+  the chunk (filled uniform, as stone was); otherwise filled by runs down
+  each column. 65% of the chunks 1–12 layers under the surface span are
+  still uniform (64 places, default world); the mixed ones hold about
+  three rocks.
+- **The engine's shortcuts take mixed rock** (criterion 10): a chunk
+  whose every block type is opaque meshes from its outer layers only,
+  and is hidden — no snapshot — when its neighbours' touching layers all
+  occlude (`a_mixed_opaque_chunk_meshes_from_its_boundary`); its light is
+  settled dark without the flood when its palette is opaque and emits
+  nothing (`a_mixed_opaque_chunk_is_settled_dark`). Both are asked of the
+  palette, so a surface chunk with no air left drops air from its palette
+  when generated.
+- **Criterion 5's last test**: `the_same_bed_on_both_walls_of_a_valley`
+  — 157 of 158 valleys 64 across show one bed on both walls at its
+  structural depth (the other is a thin bed pinching out).
+- **The bench** (cloud container, llvmpipe; `docs/bench/2026-12-m16-task4-*`):
+  settle, relight and mesh rates, per-chunk CPU, triangles and GPU memory
+  within run-to-run noise of task 3's build. The owner's bench is the one
+  that counts against M15's close.
+- **Left for task 5:** the badlands' banded cliffs (`stratum_block`)
+  still band over the real rock; `mesa_walls_are_banded_to_the_floor`
+  now passes trivially (no stone at all), and is to be restated as "the
+  wall shows beds"; soil profiles over rock; the LOD's bands.
 
 ## Non-goals
 

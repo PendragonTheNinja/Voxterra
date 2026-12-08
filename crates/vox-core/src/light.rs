@@ -657,6 +657,13 @@ pub fn chunk_sky_plane(chunk: &Chunk, face: usize) -> Vec<u8> {
     plane
 }
 
+/// Whether no cell of `chunk` can hold light: every block type its palette
+/// holds is opaque and emits nothing. Asked of the palette, so a few
+/// lookups; a stale entry only makes it say no.
+fn settled_dark(chunk: &Chunk, registry: &BlockRegistry) -> bool {
+    !chunk.may_contain(|b| !registry.is_opaque(b) || registry.emission(b) > 0)
+}
+
 /// Compute both light channels for a chunk **without mutating it**, returning
 /// an owned 32³ buffer of packed bytes (high nibble sky, low nibble block;
 /// ADR-0004/0005) plus whether either outgoing border changed.
@@ -686,6 +693,14 @@ pub fn compute_chunk_light_2ch(
     // its only role is donating border light, and the dominant donation — the
     // vertical sky column — is captured exactly. Any second-order diffuse
     // spill is resolved by the neighbor that actually needs it.
+    // Buried rock of several kinds (ADR-0028): every block type opaque and
+    // dark, so no cell can take light, whatever the neighbours bring — the
+    // all-solid case below, for a palette of more than one rock.
+    if !chunk.is_uniform() && settled_dark(chunk, registry) {
+        let out = vec![0u8; CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE];
+        let changed = packed_border_changed(chunk, &out);
+        return (out, changed);
+    }
     if chunk.is_uniform() {
         let b = chunk.get(LocalPos::new(0, 0, 0));
         // Two cases are settled whatever the neighbours hold, because nothing
@@ -2080,6 +2095,50 @@ mod tests {
                 "block {block:?}"
             );
         }
+    }
+
+    /// Buried rock of many kinds (ADR-0028) is no longer a uniform chunk,
+    /// but light still never enters it: a chunk whose every block type is
+    /// opaque and emits nothing is dark whatever its neighbours hold, and is
+    /// settled without the flood, as uniform rock is.
+    #[test]
+    fn a_mixed_opaque_chunk_is_settled_dark() {
+        use crate::registry::{GRANITE, LIMESTONE, SHALE, STONE};
+        let reg = BlockRegistry::default_set();
+        let rocks = |stale: bool| {
+            let mut c = Chunk::filled(STONE);
+            if stale {
+                c.set(LocalPos::new(3, 3, 3), BlockId::AIR);
+            }
+            for (i, pos) in LocalPos::iter().enumerate() {
+                c.set(
+                    pos,
+                    [STONE, GRANITE, LIMESTONE, SHALE][(i * 7 + i / 33) % 4],
+                );
+            }
+            c
+        };
+        let rock = rocks(false);
+        assert!(!rock.is_uniform());
+        assert!(settled_dark(&rock, &reg), "the shortcut must take it");
+        // A palette entry that lets light in, even a stale one, sends the
+        // chunk to the flood: the reference.
+        let holed = rocks(true);
+        assert!(!settled_dark(&holed, &reg));
+        let block: NeighborLight = std::array::from_fn(|f| Some(noisy_plane(41 + f as u32)));
+        let sky: NeighborSky = [
+            Some(noisy_plane(51)),
+            Some(noisy_plane(52)),
+            Some(noisy_plane(53)),
+            None,
+            Some(noisy_plane(54)),
+            Some(noisy_plane(55)),
+        ];
+        let top = open_sky_top();
+        let fast = compute_chunk_light_2ch(&rock, &reg, &block, &sky, &top, true);
+        let full = compute_chunk_light_2ch(&holed, &reg, &block, &sky, &top, true);
+        assert_eq!(fast, full);
+        assert!(fast.0.iter().all(|&v| v == 0));
     }
 
     #[test]

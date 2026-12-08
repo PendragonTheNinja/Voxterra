@@ -110,6 +110,11 @@ struct ColumnGround {
     min_surface: i64,
     /// The highest ground or standing water in the column.
     max_surface: i64,
+    /// Each block column's rock (ADR-0028 §4), same indexing, worked out
+    /// the first time a chunk of the stack meets rock: a pure function of
+    /// the world, like the ground, so which chunk asks first changes
+    /// nothing.
+    strata: OnceLock<Box<[geology::Strata]>>,
 }
 
 /// The ground of the chunk columns generated most recently.
@@ -444,7 +449,11 @@ pub enum DrainageSource {
 ///   25 — inselbergs as massifs: a main dome with 2–4 lobes on its
 ///   shoulders and grooves down its flanks, the outline rougher (smooth
 ///   single domes had read as "big spheres of rock").
-pub const GENERATOR_VERSION: u32 = 25;
+///   26 — M16 task 4: rock (ADR-0028). Every block that was stone is the
+///   column's bed at that height — its province's units, in structural
+///   coordinates under the datum, down to the floor of plastic rock;
+///   flint nodules in chalk. Soil, water and banded cliffs unchanged.
+pub const GENERATOR_VERSION: u32 = 26;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -520,9 +529,27 @@ impl Generator {
             cells: cells.into_boxed_slice(),
             min_surface,
             max_surface,
+            strata: OnceLock::new(),
         });
         self.grounds.insert((cx, cz), Arc::clone(&column));
         column
+    }
+
+    /// The rock of every block column of chunk column `(cx, cz)`, indexed
+    /// as its ground is.
+    fn column_strata<'a>(
+        &self,
+        ground: &'a ColumnGround,
+        cx: i64,
+        cz: i64,
+    ) -> &'a [geology::Strata] {
+        ground.strata.get_or_init(|| {
+            let n = CHUNK_SIZE as i64;
+            let geology = self.geology();
+            (0..n * n)
+                .map(|k| geology.strata(&self.elevation, cx * n + k % n, cz * n + k / n))
+                .collect()
+        })
     }
 
     /// The world's stage-1 climate map, built on first use (~0.5 s at the
@@ -1124,7 +1151,13 @@ impl Generator {
         g.0.rock |= cliff;
         let mut col = self.column_with(wx, wz, g);
         col.face = if cliff { face_depth(k, &height) } else { 0 };
-        self.block_in(&col, wy)
+        let block = self.block_in(&col, wy);
+        if block == blocks::STONE {
+            let strata = self.column_strata(&ground, wx >> 5, wz >> 5);
+            geology::rock_at(&strata[k], wx, wy, wz)
+        } else {
+            block
+        }
     }
 
     /// The block at height `wy` of a classified column.
@@ -1217,15 +1250,24 @@ impl Generator {
                 return Chunk::filled(blocks::WATER);
             }
         }
-        // Wholly below every surface profile: stone (`materials`' promise).
+        // Wholly below every surface profile: the columns' rock
+        // (`materials`' promise of stone, made rock — ADR-0028 §5). One
+        // rock throughout when no bed boundary crosses the chunk, as most
+        // flat beds thicker than a chunk do.
         if chunk_max_y < min_surface - materials::MAX_PROFILE_DEPTH {
-            return Chunk::filled(blocks::STONE);
+            return rock_chunk(
+                self.column_strata(&ground, pos.x, pos.z),
+                origin.x,
+                chunk_min_y,
+                origin.z,
+            );
         }
 
         // Mixed chunk: fill per column, classifying a column only where this
         // chunk meets its profile or its sea surface. Elsewhere it is stone
         // below the profile and air or water above, whatever the biome.
         let mut chunk = Chunk::new_air();
+        let mut any_air = false;
         let height = |k: usize| surfaces[k].0.height;
         let cliffs = cliff_mask(1, height);
         for lz in 0..CHUNK_SIZE as u8 {
@@ -1252,17 +1294,29 @@ impl Generator {
                 });
                 for ly in 0..CHUNK_SIZE as u8 {
                     let wy = chunk_min_y + ly as i64;
-                    let block = match &col {
+                    let mut block = match &col {
                         Some(c) => self.block_in(c, wy),
                         None if wy < profile_lo => blocks::STONE,
                         None if wy <= SEA_LEVEL_BLOCKS => blocks::WATER,
                         None => blocks::AIR,
                     };
-                    if !block.is_air() {
+                    if block == blocks::STONE {
+                        let strata = self.column_strata(&ground, pos.x, pos.z);
+                        block = geology::rock_at(&strata[k], wx, wy, wz);
+                    }
+                    if block.is_air() {
+                        any_air = true;
+                    } else {
                         chunk.set(LocalPos::new(lx, ly, lz), block);
                     }
                 }
             }
+        }
+        // Built from air, a chunk with none left keeps air in its palette:
+        // drop it, so buried rock and soil are known opaque from the
+        // palette (the mesher's and the lighting's shortcuts, ADR-0028).
+        if !any_air {
+            chunk.compact();
         }
         // The chunk was built with set(), which marks it modified; but this
         // IS the canonical generated state, so clear the flag. Only later
@@ -1391,6 +1445,11 @@ impl Generator {
                 let wet = wet_top(&col.water);
                 heights[at] = h as i32;
                 tops[at] = self.block_in(&col, h);
+                if tops[at] == blocks::STONE {
+                    // Bare rock is its bed's (ADR-0028 §5), as near.
+                    let strata = self.geology().strata(&self.elevation, x, z);
+                    tops[at] = geology::rock_at(&strata, x, h, z);
+                }
                 // Frozen water keeps its bed (ADR-0027): the cell is water
                 // like any other, marked frozen, and the LOD draws its ice
                 // translucent over the seabed, as full resolution does. Sea
@@ -1407,6 +1466,41 @@ impl Generator {
         }
         (heights, tops, water, frozen)
     }
+}
+
+/// A chunk wholly in rock: its columns' strata over `y0..y0 + 32`. Uniform
+/// when every column is one rock there; otherwise filled by runs down each
+/// column, over the first column's top rock.
+fn rock_chunk(strata: &[geology::Strata], x0: i64, y0: i64, z0: i64) -> Chunk {
+    let n = CHUNK_SIZE as i64;
+    let y1 = y0 + n - 1;
+    if let Some(rock) = strata[0].uniform(y0, y1)
+        && strata.iter().all(|s| s.uniform(y0, y1) == Some(rock))
+    {
+        return Chunk::filled(rock);
+    }
+    let base = strata[0].rock(y1);
+    let mut chunk = Chunk::filled(base);
+    for (k, column) in strata.iter().enumerate() {
+        let (lx, lz) = (k as i64 % n, k as i64 / n);
+        let (x, z) = (x0 + lx, z0 + lz);
+        column.runs(y0, y1, |low, high, rock| {
+            let chalk =
+                rock == vox_core::registry::CHALK || rock == vox_core::registry::FOSSIL_CHALK;
+            for y in low..=high {
+                let block = if chalk {
+                    geology::rock_at(column, x, y, z)
+                } else {
+                    rock
+                };
+                if block != base {
+                    chunk.set(LocalPos::new(lx as u8, (y - y0) as u8, lz as u8), block);
+                }
+            }
+        });
+    }
+    chunk.mark_unmodified();
+    chunk
 }
 
 #[cfg(test)]
@@ -2258,7 +2352,9 @@ mod tests {
                 assert!(f.rock && f.height > b.height, "({x}, {z})");
                 let top = g.surface(x, z).height;
                 if g.ground(x, z).1.body == Body::Dry {
-                    assert_eq!(g.block_at(x, top, z), vox_core::registry::STONE);
+                    // Bare: the bed's own rock at its top (ADR-0028 §5).
+                    let strata = g.geology().strata(&g.elevation, x, z);
+                    assert_eq!(g.block_at(x, top, z), geology::rock_at(&strata, x, top, z));
                 }
                 if name == Some("inselberg") {
                     domes += 1;
@@ -2930,14 +3026,60 @@ mod tests {
         assert!(chunk.is_uniform());
     }
 
-    /// Chunks far below any surface are all stone and stored uniformly.
+    /// Chunks far below any surface are their columns' rock (ADR-0028 §5),
+    /// block for block, and never stone; below the floor, one block of
+    /// plastic rock stored uniformly.
     #[test]
-    fn deep_chunks_are_uniform_stone() {
-        let worldgen = Generator::new(7, WorldShape::DEFAULT);
-        let chunk = worldgen.generate_chunk(ChunkPos::new(0, -100, 0)); // y -3200..
-        assert!(chunk.is_uniform());
-        // Confirm it's stone, not air.
-        assert_eq!(chunk.get(LocalPos::new(0, 0, 0)), blocks::STONE);
+    fn deep_chunks_are_their_columns_rock() {
+        let g = Generator::new(7, WorldShape::DEFAULT);
+        let deep = g.generate_chunk(ChunkPos::new(0, -100, 0)); // y -3200..
+        assert!(deep.is_uniform());
+        assert_eq!(
+            deep.get(LocalPos::new(0, 0, 0)),
+            vox_core::registry::PLASTIC_ROCK
+        );
+        let mut kinds = std::collections::HashSet::new();
+        for (cx, cz) in [(0, 0), (37, -12), (-80, 140), (200, 55), (-150, -90)] {
+            let (lo, _) = g.surface_span_chunks(cx, cz);
+            for cy in [lo - 2, lo - 6, lo - 15] {
+                let pos = ChunkPos::new(cx, cy, cz);
+                let chunk = g.generate_chunk(pos);
+                let o = pos.origin();
+                for lz in 0..32u8 {
+                    for lx in 0..32u8 {
+                        let (x, z) = (o.x + lx as i64, o.z + lz as i64);
+                        let strata = g.geology().strata(&g.elevation, x, z);
+                        for ly in 0..32u8 {
+                            let y = o.y + ly as i64;
+                            let b = chunk.get(LocalPos::new(lx, ly, lz));
+                            assert_ne!(b, blocks::STONE, "stone at ({x}, {y}, {z})");
+                            assert_eq!(b, geology::rock_at(&strata, x, y, z), "({x}, {y}, {z})");
+                            kinds.insert(b);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(kinds.len() >= 3, "only {kinds:?} under five places");
+    }
+
+    /// No chunk carries `stone` any more (ADR-0028 §5): soil lies on the
+    /// bedrock, and every bare cliff and peak is its bed's rock. A stack of
+    /// chunks through the surface in many places.
+    #[test]
+    fn no_stone_is_generated() {
+        let g = Generator::new(0x0007_E22A_C0DE, WorldShape::DEFAULT);
+        for k in 0..24i64 {
+            let (cx, cz) = (k * 7_919 % 6_400 - 3_200, k * 104_729 % 6_400 - 3_200);
+            let (lo, hi) = g.surface_span_chunks(cx, cz);
+            for cy in lo - 1..=hi {
+                let chunk = g.generate_chunk(ChunkPos::new(cx, cy, cz));
+                assert!(
+                    !chunk.may_contain(|b| b == blocks::STONE),
+                    "stone in chunk ({cx}, {cy}, {cz})"
+                );
+            }
+        }
     }
 
     /// Surface height is independent of which chunk asks for it (no
@@ -3071,7 +3213,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (25, 0x4c61_735a_bf38_6208);
+        const PINNED: (u32, u64) = (26, 0x5974_4c36_8c01_d4ec);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

@@ -174,3 +174,15 @@ value there and passes it, and nothing else changes
   than valleys; that is milestone 18. Until then the beds are a map laid
   under the landscape, not a cause of it.
 - **Granite is a placeholder body** until milestone 17's intrusions.
+
+## As built: task 4 (2026-12-08)
+
+Sections 4 and 5 as written, `GENERATOR_VERSION` 26. The strata are
+cached as decided (`ColumnGround::strata`, a `OnceLock` per chunk
+column: 0.42 ms and ~115 KB a chunk column, ~30 MB with the cache
+full). 65% of buried chunks near the
+surface are still uniform. The mesher's shortcut is now "every block
+type occludes", not "uniform", and the lighting gained the same palette
+test (opaque, no emitter: dark). Because both read the palette, a
+generated chunk with no air left is compacted, so air it was built from
+does not linger there. Numbers in milestone 16's *Task 4 as built*.

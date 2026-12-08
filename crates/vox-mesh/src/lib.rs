@@ -1119,32 +1119,37 @@ pub fn mesh_chunk(
     chunk: &Chunk,
     neighbors: &ChunkNeighbors,
     layer_of: impl FnMut(BlockId, usize) -> u32,
-    occludes: impl FnMut(BlockId) -> bool,
+    mut occludes: impl FnMut(BlockId) -> bool,
 ) -> MeshData {
-    mesh_chunk_greedy(
-        chunk,
-        neighbors,
-        layer_of,
-        occludes,
-        chunk.is_uniform(),
-        true,
-    )
+    let boundary_only = boundary_only(chunk, &mut occludes);
+    mesh_chunk_greedy(chunk, neighbors, layer_of, occludes, boundary_only, true)
 }
 
-/// Can a uniform chunk show no face at all? Only its outermost layers can
-/// (see `boundary_only` below), each against the face neighbour's touching
-/// layer, and `shows_face` hides a face whose neighbour occludes or is the
-/// same block. An absent neighbour is air, so shows faces; a SEALED one
-/// continues this chunk's own edge, so hides them. Exact; answered from the
-/// neighbours alone, before any snapshot — buried rock beside buried rock is
-/// the commonest chunk in the stream and costs a few comparisons.
-fn uniform_chunk_is_hidden(
+/// Whether a chunk can show faces only on its outermost layers (see
+/// `boundary_only` in [`mesh_chunk_greedy`]): a uniform chunk, or one whose
+/// every block type occludes — buried rock of several kinds (ADR-0028),
+/// where every inner face is between two opaque cells. Asked of the
+/// palette; a stale entry only makes it say no.
+fn boundary_only(chunk: &Chunk, occludes: &mut impl FnMut(BlockId) -> bool) -> bool {
+    chunk.is_uniform() || !chunk.may_contain(|b| !occludes(b))
+}
+
+/// Can a `boundary_only` chunk show no face at all? Only its outermost
+/// layers can, each against the face neighbour's touching layer, and
+/// `shows_face` hides a face whose neighbour occludes or (for a uniform
+/// chunk) is the same block. An absent neighbour is air, so shows faces; a
+/// SEALED one continues this chunk's own edge, so hides them. Exact;
+/// answered from the neighbours alone, before any snapshot — buried rock
+/// beside buried rock is the commonest chunk in the stream and costs a few
+/// comparisons.
+fn boundary_chunk_is_hidden(
     chunk: &Chunk,
     neighbors: &ChunkNeighbors,
     occludes: &mut impl FnMut(BlockId) -> bool,
 ) -> bool {
     let b = chunk.get(LocalPos::new(0, 0, 0));
-    let mut hides = |c: BlockId| c == b || occludes(c);
+    let uniform = chunk.is_uniform();
+    let mut hides = |c: BlockId| (uniform && c == b) || occludes(c);
     let n = CHUNK_SIZE;
     for (dx, dy, dz) in [
         (-1, 0, 0),
@@ -1202,7 +1207,8 @@ fn uniform_chunk_is_hidden(
 /// through, and skip slices where it lets none through.
 ///
 /// `boundary_only`: sweep only each direction's outermost slice. Exact for a
-/// uniform chunk — inside it every face is between two cells of one block,
+/// chunk whose every block type occludes (no face inside it is shown), and
+/// for a uniform chunk — inside it every face is between two cells of one block,
 /// which `shows_face` always culls (opaque against opaque, water against
 /// water), so faces can only appear where the chunk meets a neighbour. Most
 /// of the stream is uniform: buried rock and deep sea, which emit nothing
@@ -1222,7 +1228,7 @@ fn mesh_chunk_greedy(
     // paying for the snapshot, as is a uniform chunk its neighbours hide.
     let mut occludes = occludes;
     if chunk.is_all_air()
-        || (boundary_only && uniform_chunk_is_hidden(chunk, neighbors, &mut occludes))
+        || (boundary_only && boundary_chunk_is_hidden(chunk, neighbors, &mut occludes))
     {
         return mesh;
     }
@@ -2557,12 +2563,72 @@ mod tests {
                     assert_eq!(full.indices, fast.indices, "{at}");
                     assert_eq!(full.is_empty(), hidden, "{at}");
                     assert_eq!(
-                        uniform_chunk_is_hidden(&chunk, &n, &mut |b| occludes(b)),
+                        boundary_chunk_is_hidden(&chunk, &n, &mut |b| occludes(b)),
                         hidden,
                         "{at}"
                     );
                 }
             }
+        }
+    }
+
+    /// Buried rock of several kinds (ADR-0028) takes the boundary shortcut
+    /// as uniform rock does: a chunk whose every block type occludes meshes
+    /// from its outer layers exactly as from the full sweep, against every
+    /// kind of neighbour, and is hidden — empty, before any snapshot — when
+    /// its neighbours' touching layers all occlude. A palette that lets
+    /// anything through (water among the rock) does not take it.
+    #[test]
+    fn a_mixed_opaque_chunk_meshes_from_its_boundary() {
+        let mut rng = SplitMix64::new(0x0B5E);
+        let mut rock = Chunk::filled(STONE);
+        for pos in LocalPos::iter() {
+            rock.set(pos, BlockId(1 + (rng.next() % 5) as u16));
+        }
+        for pos in LocalPos::iter() {
+            if rng.next().is_multiple_of(3) {
+                rock.set_sky_light(pos, (rng.next() % 16) as u8);
+            }
+        }
+        assert!(!rock.is_uniform());
+        assert!(boundary_only(&rock, &mut water_passes));
+        let mut wet = Chunk::filled(STONE);
+        wet.set(LocalPos::new(5, 5, 5), WATER);
+        wet.set(LocalPos::new(6, 5, 5), BlockId(2));
+        assert!(!boundary_only(&wet, &mut water_passes));
+
+        let solid = Chunk::filled(STONE);
+        let mixed: Vec<Chunk> = (0..6).map(|_| random_chunk(&mut rng, 50, 10)).collect();
+        let offsets = [
+            (-1, 0, 0),
+            (1, 0, 0),
+            (0, -1, 0),
+            (0, 1, 0),
+            (0, 0, -1),
+            (0, 0, 1),
+        ];
+        for case in 0..5 {
+            let mut n = ChunkNeighbors::NONE;
+            for (k, &(dx, dy, dz)) in offsets.iter().enumerate() {
+                n = match case {
+                    0 => n,
+                    1 => n.with_sealed(dx, dy, dz),
+                    2 => n.with(dx, dy, dz, &mixed[k]),
+                    3 => n.with(dx, dy, dz, &solid),
+                    _ => n.with(dx, dy, dz, &rock),
+                };
+            }
+            let full = mesh_chunk_greedy(&rock, &n, WHITE, water_passes, false, false);
+            let fast = mesh_chunk(&rock, &n, WHITE, water_passes);
+            assert_eq!(full.vertices, fast.vertices, "case {case}");
+            assert_eq!(full.indices, fast.indices, "case {case}");
+            let hidden = matches!(case, 1 | 3 | 4);
+            assert_eq!(full.is_empty(), hidden, "case {case}");
+            assert_eq!(
+                boundary_chunk_is_hidden(&rock, &n, &mut water_passes),
+                hidden,
+                "case {case}"
+            );
         }
     }
 

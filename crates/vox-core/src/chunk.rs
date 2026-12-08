@@ -223,7 +223,7 @@ impl Chunk {
     /// the palette can keep an entry no voxel uses any more (until
     /// [`Chunk::compact`]), so `true` means "may contain", `false` means
     /// "certainly does not".
-    pub fn may_contain(&self, pred: impl Fn(BlockId) -> bool) -> bool {
+    pub fn may_contain(&self, mut pred: impl FnMut(BlockId) -> bool) -> bool {
         self.palette.iter().any(|&b| pred(b))
     }
 
