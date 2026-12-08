@@ -251,6 +251,21 @@ impl Strata {
     }
 }
 
+/// Whether a rock is clastic — made of grains washed or blown together:
+/// conglomerate, sandstone, siltstone, shale. The beds whose internal
+/// bedding shows as coloured bands on a dry cliff (badlands, mesas).
+pub fn is_clastic(rock: BlockId) -> bool {
+    matches!(
+        rock,
+        r::CONGLOMERATE
+            | r::SANDSTONE
+            | r::RED_SANDSTONE
+            | r::SILTSTONE
+            | r::SHALE
+            | r::FOSSIL_SHALE
+    )
+}
+
 /// The rock at a block of a column: its unit's, and in chalk the flint
 /// nodules that lie in bands along its bedding (`docs/geology.md` §9),
 /// sparse, one block each.

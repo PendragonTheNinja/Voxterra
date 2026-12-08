@@ -577,6 +577,7 @@ mod tests {
             sand: 0,
             rock: false,
             ridge: 0,
+            dome: 0,
         }
     }
 

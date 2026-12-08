@@ -100,14 +100,25 @@ pub struct Generator {
 /// largest radius the settings allow.
 const GROUND_CACHE_COLUMNS: usize = 256;
 
+/// The ice age's weight ([`landform::glaciation`]) from which a column's
+/// subsoil is till: where the ice lay (M16 task 5).
+const TILL_FROM: f32 = 0.5;
+/// The weight from which the ice's margin is loess country: the grassland
+/// the outwash's silt blew over.
+const LOESS_FROM: f32 = 0.15;
+/// The aridity (precipitation over Köppen's threshold) of grassland at a
+/// desert's edge, where the desert's silt settles as loess.
+const LOESS_ARIDITY: (f32, f32) = (0.6, 1.3);
+
 /// One chunk column's ground: [`Generator::ground`] at each of its 32x32
 /// block columns, indexed `x + z * 32`, with the bounds every chunk of the
 /// stack is first tested against.
 #[derive(Debug)]
 struct ColumnGround {
     cells: Box<[(elevation::Surface, Water)]>,
-    /// The lowest ground in the column.
-    min_surface: i64,
+    /// The deepest any column's profile reaches
+    /// ([`materials::profile_depth`]): every block below it is rock.
+    min_profile: i64,
     /// The highest ground or standing water in the column.
     max_surface: i64,
     /// Each block column's rock (ADR-0028 §4), same indexing, worked out
@@ -453,7 +464,14 @@ pub enum DrainageSource {
 ///   column's bed at that height — its province's units, in structural
 ///   coordinates under the datum, down to the floor of plastic rock;
 ///   flint nodules in chalk. Soil, water and banded cliffs unchanged.
-pub const GENERATOR_VERSION: u32 = 26;
+///   27 — M16 task 5: the surface over real rock. Profiles end on the bed
+///   (no stand-in sandstone under deserts, beaches and warm shallows; a
+///   hamada is bare bedrock); dry cliffs and badlands band only clastic
+///   beds, other beds show as themselves; inselbergs and tors are granite
+///   through, to a profile's depth under their foot; till under the topsoil
+///   where the ice age's ice lay, loess on the grassland beyond it and at
+///   the deserts' edges. The LOD's cliffs show their beds.
+pub const GENERATOR_VERSION: u32 = 27;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -513,12 +531,12 @@ impl Generator {
         let n = CHUNK_SIZE as i64;
         let (ox, oz) = (cx * n, cz * n);
         let mut cells = Vec::with_capacity((n * n) as usize);
-        let mut min_surface = i64::MAX;
+        let mut min_profile = i64::MAX;
         let mut max_surface = i64::MIN;
         for lz in 0..n {
             for lx in 0..n {
                 let g = self.ground(ox + lx, oz + lz);
-                min_surface = min_surface.min(g.0.height);
+                min_profile = min_profile.min(g.0.height - materials::profile_depth(&g.0));
                 // Rivers and lakes stand above the ground: a chunk is not
                 // all air below their surface.
                 max_surface = max_surface.max(g.0.height).max(wet_top(&g.1));
@@ -527,7 +545,7 @@ impl Generator {
         }
         let column = Arc::new(ColumnGround {
             cells: cells.into_boxed_slice(),
-            min_surface,
+            min_profile,
             max_surface,
             strata: OnceLock::new(),
         });
@@ -751,6 +769,7 @@ impl Generator {
         }
         if let Some((h, _)) = self.rock(wx, wz, base) {
             formed.height += h.round() as i64;
+            formed.dome = h.round() as i64;
             formed.rock = true;
         }
         (base, formed, part, flood)
@@ -1131,6 +1150,7 @@ impl Generator {
         );
         col.patch = self.elevation.patch_noise(wx, wz);
         col.water = water;
+        col.drift = self.drift(&col, sea_level_c, wz);
         if let Some(b) = biome::water_biome(water.body, col.temperature, col.sea_level_temperature)
         {
             col.biome = b;
@@ -1151,18 +1171,59 @@ impl Generator {
         g.0.rock |= cliff;
         let mut col = self.column_with(wx, wz, g);
         col.face = if cliff { face_depth(k, &height) } else { 0 };
-        let block = self.block_in(&col, wy);
+        let strata = self.column_strata(&ground, wx >> 5, wz >> 5);
+        self.block_in(&col, wx, wy, wz, &strata[k])
+    }
+
+    /// The block at height `wy` of a classified column at `(x, z)` over
+    /// its `strata`: the biome's profile on the bedrock, every "stone" the
+    /// bed (ADR-0028 §5); where the profile bands rock (badlands, dry
+    /// cliffs), the bands are the internal bedding of a clastic bed —
+    /// sandstone, siltstone, shale, conglomerate — and elsewhere the bed
+    /// itself.
+    fn block_in(&self, col: &Column, x: i64, wy: i64, z: i64, strata: &geology::Strata) -> BlockId {
+        let block = materials::block_in(col, wy, |y| {
+            let rock = geology::rock_at(strata, x, y, z);
+            if geology::is_clastic(rock) {
+                materials::stratum_block(self.seed, y)
+            } else {
+                rock
+            }
+        });
         if block == blocks::STONE {
-            let strata = self.column_strata(&ground, wx >> 5, wz >> 5);
-            geology::rock_at(&strata[k], wx, wy, wz)
+            geology::rock_at(strata, x, wy, z)
         } else {
             block
         }
     }
 
-    /// The block at height `wy` of a classified column.
-    fn block_in(&self, col: &Column, wy: i64) -> BlockId {
-        materials::block_in(col, wy, |y| materials::stratum_block(self.seed, y))
+    /// The drift on a classified column (M16 task 5, [`biome::Drift`]):
+    /// till where the last ice age's ice lay, loess on the dry grasslands
+    /// beyond it and at the deserts' edges.
+    fn drift(&self, col: &Column, sea_level_c: f32, z: i64) -> biome::Drift {
+        let h = col.surface.height;
+        if h <= 0 || col.water.body != Body::Dry {
+            return biome::Drift::None;
+        }
+        let abs_s = (self.shape.latitude_sine(z) as f32).abs();
+        let ice = landform::glaciation(
+            landform::ice_age_temperature(sea_level_c, abs_s, h),
+            col.precipitation,
+        );
+        if ice >= TILL_FROM {
+            return biome::Drift::Till;
+        }
+        let grassland = matches!(
+            col.biome,
+            biome::Biome::TemperateGrassland | biome::Biome::HotSteppe
+        );
+        let aridity = col.precipitation / biome::aridity_threshold(col.temperature);
+        if grassland && (ice >= LOESS_FROM || (LOESS_ARIDITY.0..LOESS_ARIDITY.1).contains(&aridity))
+        {
+            biome::Drift::Loess
+        } else {
+            biome::Drift::None
+        }
     }
 
     /// The size of the world this generator makes.
@@ -1236,7 +1297,7 @@ impl Generator {
         // wholly below every column's surface profile, all stone.
         let ground = self.column_ground(pos.x, pos.z);
         let surfaces = &ground.cells;
-        let (min_surface, max_surface) = (ground.min_surface, ground.max_surface);
+        let max_surface = ground.max_surface;
 
         // Wholly above the ground: sky, or open sea below its surface layer
         // (which can freeze, so the chunk holding it is never uniform).
@@ -1254,7 +1315,7 @@ impl Generator {
         // (`materials`' promise of stone, made rock — ADR-0028 §5). One
         // rock throughout when no bed boundary crosses the chunk, as most
         // flat beds thicker than a chunk do.
-        if chunk_max_y < min_surface - materials::MAX_PROFILE_DEPTH {
+        if chunk_max_y <= ground.min_profile {
             return rock_chunk(
                 self.column_strata(&ground, pos.x, pos.z),
                 origin.x,
@@ -1281,7 +1342,7 @@ impl Generator {
                 let face = if cliff { face_depth(k, &height) } else { 0 };
                 let (wx, wz) = (origin.x + lx as i64, origin.z + lz as i64);
                 let h = g.0.height;
-                let profile_lo = h - materials::MAX_PROFILE_DEPTH.max(face) + 1;
+                let profile_lo = h - materials::profile_depth(&g.0).max(face) + 1;
                 let touches_profile = chunk_max_y >= profile_lo && chunk_min_y <= h;
                 let touches_sea_surface =
                     h < SEA_LEVEL_BLOCKS && (chunk_min_y..=chunk_max_y).contains(&SEA_LEVEL_BLOCKS);
@@ -1294,16 +1355,18 @@ impl Generator {
                 });
                 for ly in 0..CHUNK_SIZE as u8 {
                     let wy = chunk_min_y + ly as i64;
-                    let mut block = match &col {
-                        Some(c) => self.block_in(c, wy),
-                        None if wy < profile_lo => blocks::STONE,
+                    let block = match &col {
+                        Some(c) => {
+                            let strata = self.column_strata(&ground, pos.x, pos.z);
+                            self.block_in(c, wx, wy, wz, &strata[k])
+                        }
+                        None if wy < profile_lo => {
+                            let strata = self.column_strata(&ground, pos.x, pos.z);
+                            geology::rock_at(&strata[k], wx, wy, wz)
+                        }
                         None if wy <= SEA_LEVEL_BLOCKS => blocks::WATER,
                         None => blocks::AIR,
                     };
-                    if block == blocks::STONE {
-                        let strata = self.column_strata(&ground, pos.x, pos.z);
-                        block = geology::rock_at(&strata[k], wx, wy, wz);
-                    }
                     if block.is_air() {
                         any_air = true;
                     } else {
@@ -1394,7 +1457,7 @@ impl Generator {
         origin_z: i64,
         h_stride: i64,
         sampling: LodSampling,
-    ) -> (Vec<i32>, Vec<BlockId>, Vec<i32>, Vec<bool>) {
+    ) -> LodSurface {
         debug_assert!(h_stride >= 1);
         let n = CHUNK_SIZE as i64;
         let probes = match sampling {
@@ -1406,6 +1469,7 @@ impl Generator {
         let mut tops = vec![blocks::AIR; (n * n) as usize];
         let mut water = vec![vox_mesh_dry(); (n * n) as usize];
         let mut frozen = vec![false; (n * n) as usize];
+        let mut beds = vec![[(i32::MIN, blocks::AIR); LOD_BEDS]; (n * n) as usize];
         let mut samples = Vec::with_capacity((n * n) as usize);
         for cz in 0..n {
             for cx in 0..n {
@@ -1444,11 +1508,14 @@ impl Generator {
                 };
                 let wet = wet_top(&col.water);
                 heights[at] = h as i32;
-                tops[at] = self.block_in(&col, h);
-                if tops[at] == blocks::STONE {
-                    // Bare rock is its bed's (ADR-0028 §5), as near.
-                    let strata = self.geology().strata(&self.elevation, x, z);
-                    tops[at] = geology::rock_at(&strata, x, h, z);
+                // Bare rock is its bed's (ADR-0028 §5), as near.
+                let strata = self.geology().strata(&self.elevation, x, z);
+                tops[at] = self.block_in(&col, x, h, z, &strata);
+                // A bare-rock cell's walls show the beds it cuts.
+                if geology::rock_class(tops[at]) != geology::RockClass::Other {
+                    let dome = (col.surface.dome > 0 && col.face == 0)
+                        .then(|| h - materials::profile_depth(&col.surface));
+                    beds[at] = lod_beds(h, dome, &strata);
                 }
                 // Frozen water keeps its bed (ADR-0027): the cell is water
                 // like any other, marked frozen, and the LOD draws its ice
@@ -1457,15 +1524,60 @@ impl Generator {
                 // at sea level has no water to freeze.
                 if wet > h {
                     water[at] = wet as i32; // a river's or a lake's (M14)
-                    frozen[at] = self.block_in(&col, wet) == vox_core::registry::ICE;
+                    frozen[at] = self.block_in(&col, x, wet, z, &strata) == vox_core::registry::ICE;
                 } else if h < SEA_LEVEL_BLOCKS {
                     water[at] = SEA_LEVEL_BLOCKS as i32;
                     frozen[at] = col.biome == biome::Biome::PolarSea;
                 }
             }
         }
-        (heights, tops, water, frozen)
+        (heights, tops, water, frozen, beds)
     }
+}
+
+/// An LOD node's cells as [`Generator::lod_surface`] samples them: each
+/// cell's ground height, top block, water level (`i32::MIN` where dry),
+/// whether that water is frozen, and its beds.
+pub type LodSurface = (Vec<i32>, Vec<BlockId>, Vec<i32>, Vec<bool>, Vec<LodBeds>);
+
+/// How many beds an LOD cell's walls show: `vox_mesh::LOD_BEDS`, which
+/// this crate does not depend on (the arrays are the same type).
+pub const LOD_BEDS: usize = 8;
+
+/// A cell's beds from its top down, as `vox_mesh::LodBeds`: `(bottom,
+/// block)`, the last in use going down for ever, unused `(i32::MIN, AIR)`.
+pub type LodBeds = [(i32, BlockId); LOD_BEDS];
+
+/// How deep below a cell's top its beds are listed: deeper than any cliff
+/// the LOD draws.
+const LOD_BED_DEPTH: i64 = 1_024;
+
+/// The beds a bare-rock LOD cell's walls show below its top `top`: a
+/// dome's granite down to `dome` if it is one, then the column's strata
+/// (without chalk's flint, too small to see).
+fn lod_beds(top: i64, dome: Option<i64>, strata: &geology::Strata) -> LodBeds {
+    let mut beds = [(i32::MIN, blocks::AIR); LOD_BEDS];
+    let mut k = 0;
+    let mut hi = top;
+    if let Some(floor) = dome {
+        beds[0] = (floor as i32, vox_core::registry::GRANITE);
+        k = 1;
+        hi = floor;
+    }
+    strata.runs(top - LOD_BED_DEPTH, hi, |low, _, rock| {
+        if k < LOD_BEDS {
+            if k > 0 && beds[k - 1].1 == rock {
+                beds[k - 1].0 = low as i32 - 1;
+            } else {
+                beds[k] = (low as i32 - 1, rock);
+                k += 1;
+            }
+        }
+    });
+    if k > 0 {
+        beds[k - 1].0 = i32::MIN;
+    }
+    beds
 }
 
 /// A chunk wholly in rock: its columns' strata over `y0..y0 + 32`. Uniform
@@ -1593,11 +1705,11 @@ mod tests {
                 for lx in 0..n {
                     let want = g.ground(cx * n + lx, cz * n + lz);
                     assert_eq!(column.cells[(lx + lz * n) as usize], want);
-                    lo = lo.min(want.0.height);
+                    lo = lo.min(want.0.height - materials::profile_depth(&want.0));
                     hi = hi.max(want.0.height).max(wet_top(&want.1));
                 }
             }
-            assert_eq!((column.min_surface, column.max_surface), (lo, hi));
+            assert_eq!((column.min_profile, column.max_surface), (lo, hi));
         }
     }
 
@@ -1806,7 +1918,7 @@ mod tests {
             })
             .expect("a polar sea");
         let (ox, oz) = ((x >> 5) << 5, (z >> 5) << 5);
-        let (heights, tops, water, frozen) = g.lod_surface(ox, oz, 1, LodSampling::Exact);
+        let (heights, tops, water, frozen, _) = g.lod_surface(ox, oz, 1, LodSampling::Exact);
         let mut iced = 0;
         for k in 0..heights.len() {
             let (wx, wz) = (ox + (k % 32) as i64, oz + (k / 32) as i64);
@@ -1827,6 +1939,78 @@ mod tests {
                 .iter()
                 .zip(&water)
                 .all(|(&f, &w)| !f || w != vox_mesh_dry())
+        );
+    }
+
+    /// Near and far agree on a cliff (M16 criterion 9): at stride 1 a
+    /// bare-rock LOD cell's beds are the rock full resolution generates
+    /// down its column — the bed at each height, granite through a dome
+    /// — wherever full resolution shows the rock itself (not a clastic
+    /// bed's coloured bands, nor a flint nodule), down to the last bed the
+    /// cell lists ([`LOD_BEDS`]; below it the last goes on down). Soil-
+    /// topped cells list no beds. Nodes on high ground across the world.
+    #[test]
+    fn lod_cliffs_wear_the_beds_full_resolution_shows() {
+        use vox_core::registry as r;
+        let g = Generator::new(0x7e22ac0de, WorldShape::DEFAULT);
+        let (mut cells, mut checked, mut granite) = (0u32, 0u32, 0u32);
+        let step = g.shape().size_x() / 20;
+        for (x, z) in (0..400i64).map(|k| ((k % 20) * step + 900, (k / 20) * step + 4_400)) {
+            if g.surface_height(x, z) < 60 {
+                continue;
+            }
+            let (ox, oz) = ((x >> 5) << 5, (z >> 5) << 5);
+            let (heights, tops, _, _, beds) = g.lod_surface(ox, oz, 1, LodSampling::Exact);
+            for k in 0..heights.len() {
+                let (wx, wz) = (ox + (k % 32) as i64, oz + (k / 32) as i64);
+                let top = i64::from(heights[k]);
+                if geology::rock_class(tops[k]) == geology::RockClass::Other {
+                    assert!(beds[k][0].1.is_air(), "beds under soil at ({wx}, {wz})");
+                    continue;
+                }
+                cells += 1;
+                let bed_at = |y: i64| {
+                    let mut block = beds[k][0].1;
+                    for &(bottom, b) in &beds[k] {
+                        if b.is_air() {
+                            break;
+                        }
+                        block = b;
+                        if y > i64::from(bottom) {
+                            break;
+                        }
+                    }
+                    block
+                };
+                // The last boundary listed: below it the cell's list ends.
+                let listed = beds[k]
+                    .iter()
+                    .take_while(|b| !b.1.is_air())
+                    .map(|b| i64::from(b.0))
+                    .filter(|&b| b != i64::from(i32::MIN))
+                    .min()
+                    .unwrap_or(top);
+                for y in (top - 80..=top).step_by(3).filter(|&y| y > listed) {
+                    let near = g.block_at(wx, y, wz);
+                    if geology::rock_class(near) == geology::RockClass::Other
+                        || matches!(
+                            near,
+                            r::BADLANDS_ORANGE | r::BADLANDS_RED | r::BADLANDS_TAN | r::FLINT
+                        )
+                        || (near == r::RED_SANDSTONE && bed_at(y) != r::RED_SANDSTONE)
+                    {
+                        continue;
+                    }
+                    checked += 1;
+                    granite += u32::from(near == r::GRANITE);
+                    assert_eq!(bed_at(y), near, "({wx}, {y}, {wz}), top {top}");
+                }
+            }
+        }
+        eprintln!("{cells} bare-rock cells, {checked} heights checked, {granite} granite");
+        assert!(
+            cells > 200 && checked > 2_000,
+            "{cells} cells, {checked} heights"
         );
     }
 
@@ -1851,7 +2035,7 @@ mod tests {
             // within the grid (`cliff_mask`), the chunk's and the node's
             // being one and the same at stride 1.
             let (ox, oz) = ((x >> 5) << 5, (z >> 5) << 5);
-            let (heights, tops, _, frozen) = g.lod_surface(ox, oz, 1, LodSampling::Exact);
+            let (heights, tops, _, frozen, _) = g.lod_surface(ox, oz, 1, LodSampling::Exact);
             for cz in 0..32i64 {
                 for cx in 0..32i64 {
                     let at = (cz * 32 + cx) as usize;
@@ -1873,7 +2057,7 @@ mod tests {
             }
             // Coarser: heights are the plain heightfield's, frozen water's
             // bed included (until ADR-0027 it rose to its ice).
-            let (h8, _, _, _) = g.lod_surface(ox, oz, 8, LodSampling::Sparse);
+            let (h8, _, _, _, _) = g.lod_surface(ox, oz, 8, LodSampling::Sparse);
             let plain = g.lod_heightfield(ox, oz, 8, LodSampling::Sparse);
             assert_eq!(h8, plain, "{biome:?}");
         }
@@ -2352,9 +2536,20 @@ mod tests {
                 assert!(f.rock && f.height > b.height, "({x}, {z})");
                 let top = g.surface(x, z).height;
                 if g.ground(x, z).1.body == Body::Dry {
-                    // Bare: the bed's own rock at its top (ADR-0028 §5).
-                    let strata = g.geology().strata(&g.elevation, x, z);
-                    assert_eq!(g.block_at(x, top, z), geology::rock_at(&strata, x, top, z));
+                    // Granite through (M16 task 5): at its top, at its
+                    // foot, and a profile's depth under its foot.
+                    let dome = f.height - b.height;
+                    for y in [
+                        top,
+                        top - dome,
+                        top - dome - materials::MAX_PROFILE_DEPTH + 1,
+                    ] {
+                        assert_eq!(
+                            g.block_at(x, y, z),
+                            vox_core::registry::GRANITE,
+                            "({x}, {y}, {z}), dome {dome}"
+                        );
+                    }
                 }
                 if name == Some("inselberg") {
                     domes += 1;
@@ -2990,7 +3185,7 @@ mod tests {
         for j in (0..nz).step_by(37) {
             for i in (0..nx).step_by(37) {
                 let (ox, oz) = ((i as f64 * cw) as i64, (j as f64 * ch) as i64);
-                let (heights, _, water, frozen) = g.lod_surface(ox, oz, 1, LodSampling::Exact);
+                let (heights, _, water, frozen, _) = g.lod_surface(ox, oz, 1, LodSampling::Exact);
                 for k in 0..heights.len() {
                     let (x, z) = (ox + (k % 32) as i64, oz + (k / 32) as i64);
                     let (s, w) = g.ground(x, z);
@@ -3061,6 +3256,122 @@ mod tests {
             }
         }
         assert!(kinds.len() >= 3, "only {kinds:?} under five places");
+    }
+
+    /// Soil lies on the bedrock (M16 task 5): down every land column, the
+    /// first rock under the soil is the column's own bed — not a profile's
+    /// stand-in (the sandstone M13 put under deserts and beaches) — or,
+    /// on a dry cliff or in badlands, the coloured bands of a clastic bed,
+    /// or an inselberg's granite. Several thousand columns, every biome on
+    /// land.
+    #[test]
+    fn soil_lies_on_the_bedrock() {
+        use vox_core::registry as r;
+        let g = Generator::new(0x0007_E22A_C0DE, WorldShape::DEFAULT);
+        let step = g.shape().size_x() / 64;
+        let band = |b| {
+            matches!(
+                b,
+                r::BADLANDS_ORANGE | r::BADLANDS_RED | r::BADLANDS_TAN | r::RED_SANDSTONE
+            )
+        };
+        let (mut columns, mut deserts, mut bands) = (0u32, 0u32, 0u32);
+        for j in 0..64i64 {
+            for i in 0..64i64 {
+                let (x, z) = (i * step + 7, j * step + 11);
+                let top = g.surface(x, z).height;
+                if top <= 0 {
+                    continue;
+                }
+                let col = g.column(x, z);
+                let strata = g.geology().strata(&g.elevation, x, z);
+                columns += 1;
+                if matches!(col.biome, biome::Biome::HotDesert | biome::Biome::SandBeach) {
+                    deserts += 1;
+                }
+                for y in (top - 40..=top).rev() {
+                    let b = g.block_at(x, y, z);
+                    if geology::rock_class(b) == geology::RockClass::Other {
+                        continue; // soil, sand, water, ice, air
+                    }
+                    let bed = geology::rock_at(&strata, x, y, z);
+                    if b == bed {
+                        break;
+                    }
+                    if band(b) {
+                        assert!(
+                            geology::is_clastic(bed),
+                            "bands over {bed:?} at ({x}, {y}, {z}), {:?}",
+                            col.biome
+                        );
+                        bands += 1;
+                        break;
+                    }
+                    assert!(
+                        b == r::GRANITE && col.surface.dome > 0,
+                        "{b:?} on {bed:?} at ({x}, {y}, {z}), {:?}",
+                        col.biome
+                    );
+                    break;
+                }
+            }
+        }
+        eprintln!("{columns} land columns, {deserts} desert and beach, {bands} banded");
+        assert!(
+            columns > 500 && deserts > 20,
+            "{columns} columns, {deserts} deserts"
+        );
+    }
+
+    /// Till where the last ice age's ice lay, loess on the dry grassland
+    /// beyond it and at the deserts' edges (M16 task 5, `docs/geology.md`
+    /// §9): each under the topsoil, each where Earth has it, and both
+    /// found in the default world.
+    #[test]
+    fn till_where_the_ice_lay_and_loess_beyond_it() {
+        use vox_core::registry as r;
+        let g = Generator::new(0x0007_E22A_C0DE, WorldShape::DEFAULT);
+        let step = g.shape().size_x() / 96;
+        let (mut land, mut till, mut loess) = (0u32, 0u32, 0u32);
+        for j in 0..96i64 {
+            for i in 0..96i64 {
+                let (x, z) = (i * step + 5, j * step + 3);
+                let top = g.surface(x, z).height;
+                if top <= 0 {
+                    continue;
+                }
+                land += 1;
+                let col = g.column(x, z);
+                let under = g.block_at(x, top - 1, z);
+                let (sea_c, _) = g.climate().sample(x, z);
+                let abs_s = (g.shape().latitude_sine(z) as f32).abs();
+                let ice = landform::glaciation(
+                    landform::ice_age_temperature(sea_c, abs_s, top),
+                    col.precipitation,
+                );
+                if under == r::TILL {
+                    till += 1;
+                    // The column's own boundary noise moves its climate a
+                    // little from the map's.
+                    assert!(ice > 0.2, "till at ({x}, {z}) with ice {ice}");
+                }
+                if under == r::LOESS {
+                    loess += 1;
+                    assert!(
+                        matches!(
+                            col.biome,
+                            biome::Biome::TemperateGrassland | biome::Biome::HotSteppe
+                        ),
+                        "loess under {:?} at ({x}, {z})",
+                        col.biome
+                    );
+                    assert!(ice < TILL_FROM + 0.2, "loess under the ice at ({x}, {z})");
+                }
+            }
+        }
+        eprintln!("{land} land columns: till under {till}, loess under {loess}");
+        assert!(till * 100 > land, "till under {till} of {land}");
+        assert!(loess * 200 > land, "loess under {loess} of {land}");
     }
 
     /// No chunk carries `stone` any more (ADR-0028 §5): soil lies on the
@@ -3213,7 +3524,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (26, 0x5974_4c36_8c01_d4ec);
+        const PINNED: (u32, u64) = (27, 0x1866_6b28_b200_148d);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),
@@ -3401,7 +3712,7 @@ mod modflag_tests {
                     .iter()
                     .take(24)
                     .map(|&(cx, cz)| {
-                        let (h, _, _, _) =
+                        let (h, _, _, _, _) =
                             g.lod_surface(cx * 32, cz * 32, stride, LodSampling::Sparse);
                         h.iter()
                             .map(|&v| v as i64 as u64)
@@ -3805,11 +4116,14 @@ mod cliff_tests {
     use super::*;
     use vox_core::registry as r;
 
-    /// Mesa and butte walls are banded rock all the way down (the owner's
-    /// first look at version 22: bands for 12 blocks, then a grey fluted
-    /// wall of plain stone to the floor). Around the butte they flew past.
+    /// Mesa and butte walls show beds all the way down (the owner's first
+    /// look at version 22: bands for 12 blocks, then a grey fluted wall of
+    /// plain stone to the floor). Since version 27 the bands are a clastic
+    /// bed's own bedding and other beds show as themselves (M16 task 5),
+    /// so a wall is "plain" when it is one block from top to foot. Around
+    /// the butte they flew past.
     #[test]
-    fn mesa_walls_are_banded_to_the_floor() {
+    fn mesa_walls_show_beds_to_the_floor() {
         let g = Generator::new(0x7e22ac0de, WorldShape::DEFAULT);
         let (mut walls, mut plain) = (0u32, Vec::new());
         let n = CHUNK_SIZE as i64;
@@ -3841,7 +4155,9 @@ mod cliff_tests {
                             continue;
                         }
                         walls += 1;
-                        if g.block_at(x, here - 15, z) == blocks::STONE {
+                        let face: std::collections::HashSet<_> =
+                            (low..=here - 2).map(|y| g.block_at(x, y, z)).collect();
+                        if face.len() < 2 {
                             plain.push((x, z, here, low));
                         }
                     }
@@ -3851,7 +4167,7 @@ mod cliff_tests {
         assert!(walls > 50, "only {walls} wall columns");
         assert!(
             plain.len() * 20 < walls as usize,
-            "{} of {walls} dry-land walls plain stone 15 down, e.g. {:?}",
+            "{} of {walls} dry-land walls one rock top to foot, e.g. {:?}",
             plain.len(),
             &plain[..plain.len().min(4)]
         );

@@ -365,6 +365,10 @@ pub struct Surface {
     /// Bare rock on top (M15: an inselberg's dome or a tor), no soil: the
     /// generator sets it.
     pub rock: bool,
+    /// Blocks an inselberg or a tor raised it (M15), which are granite
+    /// through (ADR-0028 as built, task 5): 0 from the elevation field;
+    /// the generator sets it. Counted in `height`.
+    pub dome: i64,
     /// Blocks rain-dissected hills' ridges raised it (M15): 0 from the
     /// elevation field; the generator sets it. Counted in `height`.
     pub ridge: i64,
@@ -722,6 +726,7 @@ impl Elevation {
             sand: 0,
             rock: false,
             ridge: 0,
+            dome: 0,
         }
     }
 

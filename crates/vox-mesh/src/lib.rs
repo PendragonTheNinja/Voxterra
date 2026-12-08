@@ -3559,7 +3559,24 @@ pub struct LodCells<'a> {
     /// Whether a cell's water is frozen at its top (ADR-0027): its surface
     /// is drawn with a translucent sheet of ice a block above it.
     pub frozen: &'a [bool],
+    /// What a cell's walls show below its top, bed by bed (M16 task 5):
+    /// a bare-rock cell's cliff is banded by the beds it cuts, as full
+    /// resolution's is. `None`, or a cell whose first bed is air, takes its
+    /// top block all the way down, as before.
+    pub beds: Option<&'a [LodBeds]>,
 }
+
+/// How many beds an LOD cell's walls show ([`LodBeds`]).
+pub const LOD_BEDS: usize = 8;
+
+/// A cell's beds from its top down, as `(bottom, block)`: each bed is the
+/// block from just above `bottom` up to the bed above it (the first up to
+/// the cell's top); the last bed in use has bottom [`i32::MIN`] and goes
+/// down for ever. Unused entries are `(i32::MIN, AIR)`.
+pub type LodBeds = [(i32, BlockId); LOD_BEDS];
+
+/// [`LodBeds`] for a cell that shows its top block all the way down.
+pub const LOD_NO_BEDS: LodBeds = [(i32::MIN, BlockId::AIR); LOD_BEDS];
 
 /// The sea's water for a heightfield: sea level over every cell below it.
 pub fn lod_sea(heights: &[i32]) -> Vec<i32> {
@@ -3587,6 +3604,7 @@ pub fn mesh_lod_surface(
             tops,
             water: &water,
             frozen: &vec![false; heights.len()],
+            beds: None,
         },
         h_stride,
         origin_y,
@@ -3615,7 +3633,11 @@ pub fn mesh_lod_cells(
         tops,
         water,
         frozen,
+        beds,
     } = cells;
+    if let Some(beds) = beds {
+        assert_eq!(beds.len(), heights.len(), "beds per cell");
+    }
     assert_eq!(water.len(), heights.len(), "a water level per cell");
     assert_eq!(frozen.len(), heights.len(), "a frozen mark per cell");
     assert_eq!(
@@ -3924,22 +3946,84 @@ pub fn mesh_lod_cells(
                     (2, true) => [(cx, cz + 1), (cx + 1, cz + 1)],
                     _ => [(cx, cz), (cx + 1, cz)],
                 };
+                let morph_bottom = (coarse_neighbour.min(coarse_h) + 1) as f32;
+                // Where each height of the wall lands at full morph: the
+                // whole wall's span maps linearly, so cutting it into beds
+                // moves no vertex.
+                let morph_at = |y: i32| -> f32 {
+                    if y <= bottom {
+                        morph_bottom
+                    } else if y >= top {
+                        coarse_top
+                    } else {
+                        morph_bottom
+                            + (coarse_top - morph_bottom) * (y - bottom) as f32
+                                / (top - bottom) as f32
+                    }
+                };
+                // The wall, cut at the cell's bed boundaries (node-local),
+                // top bed first; a cell without beds is one piece in its top
+                // block.
+                let cell_beds = beds
+                    .map(|b| b[(cz * n + cx) as usize])
+                    .filter(|b| !b[0].1.is_air());
+                let mut pieces: Vec<(i32, i32, u32)> = Vec::new();
+                match cell_beds {
+                    // A wall of no height now opens only under the morph:
+                    // one piece, as before.
+                    _ if top == bottom => pieces.push((bottom, top, layer)),
+                    None => pieces.push((bottom, top, layer)),
+                    Some(cell_beds) => {
+                        let mut upper = top;
+                        for &(bed_bottom, block) in &cell_beds {
+                            if upper <= bottom || block.is_air() {
+                                break;
+                            }
+                            // Node-local: a bed's top block is at `bed_bottom + 1`,
+                            // whose face starts at `bed_bottom + 1 - origin_y`.
+                            let lower = if bed_bottom == i32::MIN {
+                                bottom
+                            } else {
+                                (bed_bottom + 1 - origin_y).clamp(bottom, upper)
+                            };
+                            if lower < upper {
+                                pieces.push((lower, upper, layer_of(block, face_index)));
+                            }
+                            upper = lower;
+                        }
+                        if upper > bottom {
+                            // Beyond the last bed given: its block, on down.
+                            let last = pieces.last().map_or(layer, |p| p.2);
+                            pieces.push((bottom, upper, last));
+                        }
+                    }
+                }
                 for c in corners {
                     breaks[corner_idx(c)].extend([bottom, top]);
                 }
-                let morph_bottom = (coarse_neighbour.min(coarse_h) + 1) as f32;
-                walls.push(Wall {
-                    base,
-                    u_dir,
-                    v_dir,
-                    span: (bottom, top),
-                    u_vertical,
-                    corners,
-                    layer,
-                    sky: ground_sky(cx, cz),
-                    shade,
-                    morph: (morph_bottom, coarse_top),
-                });
+                for &(lo, hi, piece_layer) in &pieces {
+                    for c in corners {
+                        breaks[corner_idx(c)].extend([lo, hi]);
+                    }
+                    let mut piece_base = base;
+                    piece_base[1] = lo as f32;
+                    walls.push(Wall {
+                        base: piece_base,
+                        u_dir,
+                        v_dir,
+                        span: (lo, hi),
+                        u_vertical,
+                        corners,
+                        layer: piece_layer,
+                        sky: ground_sky(cx, cz),
+                        shade,
+                        morph: if (lo, hi) == (bottom, top) {
+                            (morph_bottom, coarse_top)
+                        } else {
+                            (morph_at(lo), morph_at(hi))
+                        },
+                    });
+                }
             }
         }
     }
@@ -4050,6 +4134,115 @@ mod heightfield_tests {
         vec![h; LOD_CELLS * LOD_CELLS]
     }
 
+    /// A distant cliff shows the beds it cuts (M16 task 5, criterion 9):
+    /// the wall of a cell with beds is cut at each bed's boundary and each
+    /// piece wears its bed's texture, every triangle within one bed; the
+    /// morph moves no vertex off the whole wall's line, and cells without
+    /// beds draw as before.
+    #[test]
+    fn lod_cliffs_show_their_beds() {
+        use vox_core::registry::{LIMESTONE, SANDSTONE, SHALE};
+        let n = LOD_CELLS;
+        let layers = |b: BlockId, face: usize| u32::from(b.0) * 6 + face as u32;
+        // A plateau at 140 over a plain at 20, stepping down at x = 16.
+        let heights: Vec<i32> = (0..n * n)
+            .map(|k| if k % n < 16 { 140 } else { 20 })
+            .collect();
+        let tops = vec![LIMESTONE; n * n];
+        let water = vec![LOD_DRY; n * n];
+        let frozen = vec![false; n * n];
+        let mut beds = vec![LOD_NO_BEDS; n * n];
+        for (k, b) in beds.iter_mut().enumerate() {
+            if k % n < 16 {
+                *b = [
+                    (110, LIMESTONE),
+                    (60, SHALE),
+                    (i32::MIN, SANDSTONE),
+                    (i32::MIN, BlockId::AIR),
+                    (i32::MIN, BlockId::AIR),
+                    (i32::MIN, BlockId::AIR),
+                    (i32::MIN, BlockId::AIR),
+                    (i32::MIN, BlockId::AIR),
+                ];
+            }
+        }
+        let cells = |beds: Option<&[LodBeds]>| {
+            mesh_lod_cells(
+                LodCells {
+                    heights: &heights,
+                    tops: &tops,
+                    water: &water,
+                    frozen: &frozen,
+                    beds,
+                },
+                1,
+                0,
+                layers,
+                0,
+                true,
+            )
+        };
+        let banded = cells(Some(&beds));
+        let plain = cells(None);
+        // The +X face (face 0) of the cliff, in the plain mesh, is all
+        // limestone; in the banded one each triangle is one bed's, by its
+        // height: limestone above 111, shale 61..111, sandstone below.
+        let wall_tris = |m: &LodMeshData| -> Vec<(f32, f32, u32)> {
+            m.indices[..m.opaque_index_count as usize]
+                .chunks_exact(3)
+                .filter_map(|t| {
+                    let v: Vec<&LodVertex> = t.iter().map(|&i| &m.vertices[i as usize]).collect();
+                    let x = v[0].position[0];
+                    (v.iter().all(|p| p.position[0] == x) && x == 16.0).then(|| {
+                        let ys = v.iter().map(|p| p.position[1]);
+                        let lo = ys.clone().fold(f32::MAX, f32::min);
+                        let hi = ys.fold(f32::MIN, f32::max);
+                        (lo, hi, v[0].layer)
+                    })
+                })
+                .collect()
+        };
+        let plain_walls = wall_tris(&plain);
+        assert!(!plain_walls.is_empty());
+        assert!(
+            plain_walls
+                .iter()
+                .all(|&(_, _, l)| l == layers(LIMESTONE, 0))
+        );
+        let walls = wall_tris(&banded);
+        let mut seen = std::collections::HashSet::new();
+        for &(lo, hi, layer) in &walls {
+            let want = if lo >= 111.0 {
+                LIMESTONE
+            } else if lo >= 61.0 {
+                SHALE
+            } else {
+                SANDSTONE
+            };
+            assert_eq!(layer, layers(want, 0), "triangle {lo}..{hi}");
+            assert!(
+                hi <= match want {
+                    SANDSTONE => 61.0,
+                    SHALE => 111.0,
+                    _ => 141.0,
+                },
+                "triangle {lo}..{hi} crosses a bed"
+            );
+            seen.insert(layer);
+        }
+        assert_eq!(seen.len(), 3, "all three beds show");
+        // The same area of wall either way, and every vertex morphs to the
+        // whole wall's line: the plateau's cells are still (min of their
+        // group), so nothing moves.
+        let area = |w: &[(f32, f32, u32)]| w.len();
+        assert!(area(&walls) >= area(&plain_walls));
+        for v in &banded.vertices {
+            if v.position[0] == 16.0 && v.position[1] > 21.0 {
+                assert_eq!(v.morph_y, v.position[1], "a still wall never moves");
+            }
+        }
+    }
+
     // ---- Distant water (ADR-0011 decision 1c) ----
 
     /// Rivers and lakes far off (M14): water stands at each cell's own
@@ -4080,6 +4273,7 @@ mod heightfield_tests {
                 tops: &tops,
                 water: &water,
                 frozen: &frozen,
+                beds: None,
             },
             4,
             0,
@@ -4147,6 +4341,7 @@ mod heightfield_tests {
                 tops: &tops,
                 water: &water,
                 frozen: &vec![true; n * n],
+                beds: None,
             },
             4,
             0,
@@ -4188,6 +4383,7 @@ mod heightfield_tests {
                 tops: &tops,
                 water: &water,
                 frozen: &[false; LOD_CELLS * LOD_CELLS],
+                beds: None,
             },
             4,
             0,

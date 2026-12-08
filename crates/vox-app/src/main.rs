@@ -1465,7 +1465,7 @@ impl App {
                 let merge = self.lod_merge;
                 let layers = Arc::clone(&layers);
                 self.background.spawn(move || {
-                    let (mut heights, tops, mut water, frozen) =
+                    let (mut heights, tops, mut water, frozen, beds) =
                         generator.lod_surface(origin.x, origin.z, stride, sampling);
                     // Fold in player edits. The seed always reads higher than
                     // dug ground, so without this the coarse surface floats
@@ -1483,6 +1483,7 @@ impl App {
                             tops: &tops,
                             water: &water,
                             frozen: &frozen,
+                            beds: Some(&beds),
                         },
                         stride as i32,
                         origin_y,
@@ -2370,7 +2371,7 @@ mod specks_scratch {
                 } else {
                     LodSampling::Sparse
                 };
-                let (heights, tops, water, frozen) =
+                let (heights, tops, water, frozen, beds) =
                     generator.lod_surface(bx, bz, stride, sampling);
                 let mesh = vox_mesh::mesh_lod_cells(
                     vox_mesh::LodCells {
@@ -2378,6 +2379,7 @@ mod specks_scratch {
                         tops: &tops,
                         water: &water,
                         frozen: &frozen,
+                        beds: Some(&beds),
                     },
                     stride as i32,
                     by as i32,
@@ -2669,7 +2671,7 @@ mod lod_watertight {
                 for dx in -1..=1i64 {
                     let ox = (cx.div_euclid(span) + dx) * span;
                     let oz = (cz.div_euclid(span) + dz) * span;
-                    let (heights, tops, mut water, frozen) =
+                    let (heights, tops, mut water, frozen, beds) =
                         g.lod_surface(ox, oz, stride, vox_worldgen::LodSampling::Sparse);
                     for (w, sea) in water.iter_mut().zip(vox_mesh::lod_sea(&heights)) {
                         if *w == vox_mesh::LOD_DRY {
@@ -2683,6 +2685,7 @@ mod lod_watertight {
                             tops: &tops,
                             water: &water,
                             frozen: &frozen,
+                            beds: Some(&beds),
                         },
                         stride as i32,
                         origin_y,

@@ -186,3 +186,21 @@ type occludes", not "uniform", and the lighting gained the same palette
 test (opaque, no emitter: dark). Because both read the palette, a
 generated chunk with no air left is compacted, so air it was built from
 does not linger there. Numbers in milestone 16's *Task 4 as built*.
+
+## As built: task 5 (2026-12-08)
+
+Section 5 completed, `GENERATOR_VERSION` 27. `materials::block_in`
+still says "stone" where rock begins, but no profile keeps a stand-in
+rock of its own (the sandstone under deserts and beaches is gone), and
+the bands it gives dry cliffs and badlands are asked of the generator,
+which bands only clastic beds. Two additions to the decision:
+
+- **A dome is granite through**: §2's placeholder granite body is the
+  inselbergs' and tors' (M15), down to a profile's depth under the
+  dome's foot, instead of a skin over whatever bed it stands on.
+- **The LOD shows beds on its walls**, not only its tops: each
+  bare-rock cell carries up to eight beds below its top, and the LOD
+  mesher cuts its walls at their boundaries.
+
+Till and loess are the first Nivean (§7, age 6) cover: a subsoil, not
+yet a mapped unit. Numbers in milestone 16's *Task 5 as built*.

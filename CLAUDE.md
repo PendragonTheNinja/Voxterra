@@ -328,8 +328,10 @@ The owner's ideas for all of them, and a proposed order, are recorded in
   bed (strata cached per chunk column with the ground); buried chunks of
   several rocks are known opaque from their palette, so the mesher's
   hidden-chunk shortcut and the lighting's dark fast path take them.
-  **Next: tasks 5–6** (the surface over real rock and the LOD's bands;
-  every world, the walk).
+  **Task 5 is built (2026-12-08, `GENERATOR_VERSION` 27):** soil on
+  the true bed, bands only on clastic beds, inselbergs and tors granite
+  through, till and loess, and the LOD's cliffs banded by their beds.
+  **Next: task 6** (every world, the surveys, the gallery, the walk).
   No low-end machine exists yet — M12's spec says how to judge low-end
   performance by proxy.
 - **Last completed milestone:** 15 — Landforms by Climate (2026-12-07);
@@ -357,7 +359,7 @@ The owner's ideas for all of them, and a proposed order, are recorded in
   rivers as ribbons, reservoirs with the water simulation.
 - **Starting a new session:** clone fresh, confirm `git log` matches the
   commits the checklist names as done, run the headless tests (expect
-  vox-core 311, vox-mesh 75, vox-worldgen 144, vox-render 21, vox-app 20
+  vox-core 311, vox-mesh 76, vox-worldgen 147, vox-render 21, vox-app 20
   passing (288, 72 and 11 before the 2026-11 audit; worldgen was 81
   before the tectonic framework and 103 before M15's landforms), plus the ignored
   `every_biome_in_every_world` and `biome_survey`, run in release), then

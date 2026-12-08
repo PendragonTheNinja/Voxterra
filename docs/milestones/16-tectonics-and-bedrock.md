@@ -175,7 +175,8 @@ caves, ore, or rock's effect on erosion (milestones 17–20).
    (`GENERATOR_VERSION` 26)** — see *Task 4 as built*.
 5. **The surface**: soil profiles over real rock (M13's "stone beneath"
    becomes the unit there); bare rock on cliffs, peaks and deserts; the
-   LOD.
+   LOD. **Built 2026-12-08 (`GENERATOR_VERSION` 27)** — see *Task 5 as
+   built*.
 6. **Every world, the walk, the retrospective.**
 
 ## Task 1 as built (2026-11-11)
@@ -344,6 +345,42 @@ Rock is in the chunks: `GENERATOR_VERSION` 26 (ADR-0028 §§4–5).
   still band over the real rock; `mesa_walls_are_banded_to_the_floor`
   now passes trivially (no stone at all), and is to be restated as "the
   wall shows beds"; soil profiles over rock; the LOD's bands.
+
+## Task 5 as built (2026-12-08)
+
+The surface over real rock: `GENERATOR_VERSION` 27.
+
+- **Soil on the bedrock.** Task 4 made every "stone" the bed; task 5
+  removes the profiles' stand-ins for rock — the sandstone M13 laid
+  under hot desert sand, beach sand and warm shallows. A hamada (rocky
+  desert) is bare bedrock with sand in hollows. Alpine rock, rocky
+  coasts and cliffs were "stone" and are their beds already
+  (`soil_lies_on_the_bedrock`: 1 703 land columns, every one's first
+  rock its own bed, a clastic bed's bands, or a dome's granite).
+- **Bands are bedding.** The badlands' and dry cliffs' coloured bands
+  (`stratum_block`, M13/M15) now show only where the bed is clastic —
+  sandstone, siltstone, shale, conglomerate — as that bed's own thin
+  bedding; a limestone or granite wall in the same desert is its rock.
+  `mesa_walls_are_banded_to_the_floor` is restated as
+  `mesa_walls_show_beds_to_the_floor` (no wall one rock top to foot).
+- **Inselbergs and tors are granite through** — to a profile's depth
+  under their foot (`materials::profile_depth`, `Surface::dome`), so
+  the rock quarried from one is the rock it shows; the chunk fast path
+  reads the deepest profile of its column (`ColumnGround::min_profile`).
+  Until milestone 17, a placeholder pluton (ADR-0028 §2).
+- **Drift** (`biome::Drift`, `docs/geology.md` §9): **till** for the
+  subsoil where the ice age's glaciation weight (M15's) is 0.5 or more,
+  **loess** on temperate grassland and steppe at the ice's margin
+  (0.15–0.5) or at a desert's edge (aridity 0.6–1.3). Till under 21% of
+  land columns in the default world, loess under 8% (Earth: about 10%).
+- **The LOD's cliffs show their beds** (criterion 9). `lod_surface`
+  returns, for every bare-rock cell, its beds below its top (eight at
+  most, `LOD_BEDS`; a dome's granite first); `mesh_lod_cells` cuts the
+  cell's walls at each boundary and gives each piece its bed's texture,
+  every piece morphing along the whole wall's line
+  (`lod_cliffs_show_their_beds`). Near and far agree at 2 498 bare-rock
+  cells, 45 830 heights (`lod_cliffs_wear_the_beds_full_resolution_shows`).
+  The far view shows beds, not a clastic bed's thin coloured bands.
 
 ## Non-goals
 

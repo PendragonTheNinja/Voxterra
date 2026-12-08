@@ -6,16 +6,17 @@
 //! seam, the chunk generator and the LOD sampler agree on the top block, and
 //! nothing reads a neighbour.
 //!
-//! Every profile ends within [`MAX_PROFILE_DEPTH`] blocks of the surface,
-//! with stone beneath: that is what lets the chunk generator return a
-//! uniform stone chunk, without classifying a single column, for any chunk
-//! wholly deeper than that below its lowest surface — the commonest chunk in
-//! the stream (CLAUDE.md lesson 6). Geology replaces "stone" later.
+//! Every profile ends within [`profile_depth`] blocks of the surface, with
+//! "stone" beneath: that is what lets the chunk generator fill any chunk
+//! wholly deeper than that from the rock alone, without classifying a
+//! single column — the commonest chunk in the stream (CLAUDE.md lesson 6).
+//! The generator makes every "stone" the column's bed (ADR-0028 §5), and
+//! the bands `strata` gives only where that bed is clastic.
 
 use vox_core::registry as r;
 use vox_core::{BlockId, SEA_LEVEL_BLOCKS};
 
-use crate::biome::{Biome, Column};
+use crate::biome::{Biome, Column, Drift};
 use crate::climate::SNOW_LINE_C;
 use crate::drainage::{Bed, Body};
 
@@ -42,12 +43,20 @@ fn seabed(col: &Column, coarse: BlockId) -> BlockId {
     }
 }
 
-/// No profile reaches deeper than this below the surface: below it every
-/// column is stone. Kept shallow on purpose — every block of it turns a
+/// No profile reaches deeper than this below the surface — or below a
+/// dome's foot, for the granite of an inselberg or a tor
+/// ([`profile_depth`]): below it every column is stone (the generator's
+/// rock). Kept shallow on purpose — every block of it turns a
 /// layer of free uniform-stone chunks into classified mixed ones (24 cost a
 /// tenth of all chunks their fast path, M13 task 3). Deep strata are
 /// geology's.
 pub const MAX_PROFILE_DEPTH: i64 = 12;
+
+/// How far below its surface a column's profile can reach: an inselberg
+/// or a tor is granite through, to [`MAX_PROFILE_DEPTH`] under its foot.
+pub fn profile_depth(surface: &crate::elevation::Surface) -> i64 {
+    MAX_PROFILE_DEPTH + surface.dome
+}
 
 /// A lake's surface freezes below this mean annual temperature, °C (the
 /// sea's own threshold, `SEA_ICE_BELOW_C`).
@@ -123,9 +132,14 @@ pub fn block_in(col: &Column, wy: i64, strata: impl Fn(i64) -> BlockId) -> Block
     // below, a grey fluted wall (the owner's first look at version 22).
     if wy <= h && col.surface.rock && col.surface.sand == 0 {
         let d = h - wy;
-        // A cliff's face only: a dome or tor (rock, no face) is granite.
+        // A cliff's face only: a dome or tor (rock, no face) is granite,
+        // the placeholder body of ADR-0028 §2 — through, not a skin, so
+        // the rock a player quarries from it is the rock it shows.
         if dry_land(col) && col.face > 0 && d < col.face.max(MAX_PROFILE_DEPTH) {
             return strata(wy);
+        }
+        if col.face == 0 && col.surface.dome > 0 && d < profile_depth(&col.surface) {
+            return r::GRANITE;
         }
         if col.biome != Biome::Badlands && d < MAX_PROFILE_DEPTH {
             return r::STONE;
@@ -150,11 +164,25 @@ pub fn block_in(col: &Column, wy: i64, strata: impl Fn(i64) -> BlockId) -> Block
     if d >= MAX_PROFILE_DEPTH {
         return r::STONE;
     }
+    // The subsoil is the drift where there is any (till, loess).
+    match profile(col, d, wy, &strata) {
+        r::DIRT => match col.drift {
+            Drift::None => r::DIRT,
+            Drift::Till => r::TILL,
+            Drift::Loess => r::LOESS,
+        },
+        block => block,
+    }
+}
+
+/// A biome's own profile, `d` blocks under the surface: what lies on the
+/// bedrock ("stone", which the generator makes the column's rock).
+fn profile(col: &Column, d: i64, wy: i64, strata: &impl Fn(i64) -> BlockId) -> BlockId {
     let p = col.patch;
     let pick = |cut: f32, above: BlockId, below: BlockId| if p > cut { above } else { below };
     match col.biome {
         // --- Seabeds, fining outward (`seabed`).
-        Biome::WarmShallowSea => layers(d, &[(seabed(col, r::SAND), 3), (r::SANDSTONE, 3)]),
+        Biome::WarmShallowSea => layers(d, &[(seabed(col, r::SAND), 3)]),
         Biome::TemperateSea => layers(d, &[(seabed(col, pick(0.3, r::GRAVEL, r::SAND)), 3)]),
         Biome::PolarSea => layers(d, &[(seabed(col, r::GRAVEL), 2)]),
         Biome::DeepOcean => layers(d, &[(seabed(col, r::SAND), 1), (r::CLAY, 3)]),
@@ -171,7 +199,7 @@ pub fn block_in(col: &Column, wy: i64, strata: impl Fn(i64) -> BlockId) -> Block
         Biome::Delta => layers(d, &[(pick(0.0, r::SAND, r::MUD), 2), (r::SILT, 3)]),
         Biome::MangroveCoast => layers(d, &[(r::MUD, 3), (r::SILT, 2)]),
         // --- Coasts.
-        Biome::SandBeach => layers(d, &[(r::SAND, 4), (r::SANDSTONE, 3)]),
+        Biome::SandBeach => layers(d, &[(r::SAND, 4)]),
         Biome::ShingleBeach => layers(d, &[(r::GRAVEL, 3)]),
         Biome::RockyCoast => layers(d, &[(pick(0.4, r::GRAVEL, r::STONE), 1)]),
         // --- Tropics.
@@ -187,13 +215,10 @@ pub fn block_in(col: &Column, wy: i64, strata: impl Fn(i64) -> BlockId) -> Block
         // --- Dry lands.
         Biome::HotDesert => {
             if col.surface.relief >= 0.3 {
-                // Rocky desert — hamada: bare sandstone, sand in hollows.
-                layers(
-                    d,
-                    &[(pick(0.45, r::SAND, r::SANDSTONE), 1), (r::SANDSTONE, 8)],
-                )
+                // Rocky desert — hamada: bare bedrock, sand in hollows.
+                layers(d, &[(pick(0.45, r::SAND, r::STONE), 1)])
             } else {
-                layers(d, &[(r::SAND, 4), (r::SANDSTONE, 6)])
+                layers(d, &[(r::SAND, 4)])
             }
         }
         Biome::HotSteppe => {
@@ -291,6 +316,7 @@ mod tests {
                 sand: 0,
                 rock: false,
                 ridge: 0,
+                dome: 0,
             },
             temperature: 10.0,
             sea_level_temperature: 10.0,
@@ -299,6 +325,7 @@ mod tests {
             patch,
             face: 0,
             water: crate::drainage::Water::DRY,
+            drift: crate::biome::Drift::None,
         }
     }
 

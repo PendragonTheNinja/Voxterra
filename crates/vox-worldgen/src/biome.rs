@@ -280,6 +280,22 @@ pub struct Column {
     /// task 6): to its lowest neighbour. 0 from [`classify`] alone; the
     /// generator sets it from its grid.
     pub face: i64,
+    /// What the ice age and the wind left on the ground here (M16 task 5):
+    /// the subsoil, where a profile has one. None from [`classify`] alone;
+    /// the generator sets it.
+    pub drift: Drift,
+}
+
+/// Loose ground laid on the bedrock by the ice age (`docs/geology.md` §9):
+/// **till** where the ice lay — stony clay dropped as it melted — and
+/// **loess**, wind-blown silt, on the dry grasslands beyond its edge and
+/// downwind of the deserts. It takes the place of a profile's subsoil.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Drift {
+    #[default]
+    None,
+    Till,
+    Loess,
 }
 
 /// Köppen's aridity threshold, mm/yr: the annual precipitation below which a
@@ -310,6 +326,7 @@ pub fn classify(
         patch: 0.0,
         water: Water::DRY,
         face: 0,
+        drift: Drift::None,
     }
 }
 
@@ -404,6 +421,7 @@ mod tests {
             sand: 0,
             rock: false,
             ridge: 0,
+            dome: 0,
         }
     }
 
@@ -465,6 +483,7 @@ mod tests {
             sand: 0,
             rock: false,
             ridge: 0,
+            dome: 0,
         };
         // Mid-latitude: sea level 12 °C. Snow from ~470.
         assert_eq!(at(peak(600), 12.0, 1_000.0), Biome::AlpineRock);
