@@ -2480,6 +2480,74 @@ mod tests {
         }
     }
 
+    /// Volcanoes and hot springs in the LOD as near (M17 criterion 7): at
+    /// stride 1 a node over one volcano of each kind, and over a spring,
+    /// has full resolution's heights and tops; far off, the nodes it
+    /// stands in still reach at least half its height above its foot, so
+    /// it stands on the horizon.
+    #[test]
+    fn volcanoes_and_springs_in_the_lod_as_near() {
+        let g = Generator::new(0x7e22ac0de, WorldShape::DEFAULT);
+        let all = g.geology().all_volcanoes(g.elevation());
+        let mut sites: Vec<(i64, i64, Option<geology::Volcano>)> = geology::VolcanoKind::ALL
+            .iter()
+            .map(|&k| {
+                let v = all
+                    .iter()
+                    .find(|v| v.kind == k && (v.foot > 20.0 || k == geology::VolcanoKind::Shield))
+                    .unwrap_or_else(|| panic!("a {k:?}"));
+                (v.x, v.z, Some(*v))
+            })
+            .collect();
+        let spring = g
+            .geology()
+            .all_vents(g.elevation())
+            .into_iter()
+            .find(|v| {
+                v.kind == geology::VentKind::HotSpring && g.ground(v.x, v.z).1.body == Body::Spring
+            })
+            .expect("a spring with water");
+        sites.push((spring.x, spring.z, None));
+        for (x, z, vol) in sites {
+            let (ox, oz) = ((x >> 5) << 5, (z >> 5) << 5);
+            let (heights, tops, water, _, _) = g.lod_surface(ox, oz, 1, LodSampling::Exact);
+            for cz in 0..32i64 {
+                for cx in 0..32i64 {
+                    let at = (cz * 32 + cx) as usize;
+                    let (wx, wz) = (ox + cx, oz + cz);
+                    let (s, w) = g.ground(wx, wz);
+                    assert_eq!(i64::from(heights[at]), s.height, "({wx}, {wz})");
+                    assert_eq!(tops[at], g.block_at(wx, s.height, wz), "({wx}, {wz})");
+                    if w.body == Body::Spring {
+                        assert_eq!(i64::from(water[at]), w.level, "({wx}, {wz})");
+                    }
+                }
+            }
+            let Some(v) = vol else { continue };
+            for stride in [8, 32] {
+                // Every node the volcano stands in, on the node grid.
+                let span = 32 * stride;
+                let r = v.radius as i64;
+                let mut top = f32::MIN;
+                for oz in ((z - r).div_euclid(span)..=(z + r).div_euclid(span)).map(|k| k * span) {
+                    for ox in
+                        ((x - r).div_euclid(span)..=(x + r).div_euclid(span)).map(|k| k * span)
+                    {
+                        let (h, _, _, _, _) = g.lod_surface(ox, oz, stride, LodSampling::Sparse);
+                        top = top.max(*h.iter().max().unwrap() as f32);
+                    }
+                }
+                assert!(
+                    top >= v.foot + 0.5 * v.height,
+                    "{:?} at ({x}, {z}), stride {stride}: {top} against foot {} height {}",
+                    v.kind,
+                    v.foot,
+                    v.height
+                );
+            }
+        }
+    }
+
     /// The torus (ADR-0012) for M13's content: a column's biome, climate,
     /// patch and every block of its profile are the same on every lap, and
     /// columns either side of the seam are neighbours like any others —
