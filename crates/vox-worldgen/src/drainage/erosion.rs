@@ -118,6 +118,98 @@ const TROUGH_MAX_HALF: f64 = 200.0;
 /// fjord's sill.
 const SILL_SHARE: f64 = 0.3;
 
+/// The rock a cell's river cuts, from the top down (M18, ADR-0030 §2):
+/// each bed's bottom (a world height; the last goes down for ever) and its
+/// erodibility, relative to sandstone's 1.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hardness {
+    beds: Vec<(i32, f32)>,
+}
+
+/// Erodibility at or below which a rock is resistant (ADR-0030 §1).
+pub const RESISTANT: f32 = 0.6;
+/// How far below its surface a caprock may lie and still hold canyon
+/// walls up, blocks.
+const CAPROCK_REACH: i32 = 120;
+
+impl Hardness {
+    /// Rock of one erodibility all the way down: a world without rock
+    /// (the elevation field alone, tests), cut as before M18, and taken to
+    /// have a caprock wherever M15's flash floods make canyons.
+    pub fn uniform() -> Self {
+        Self {
+            beds: vec![(i32::MIN, 1.0)],
+        }
+    }
+
+    /// From beds top down, `(bottom, erodibility)`; neighbours of one
+    /// erodibility merged.
+    pub fn from_beds(beds: impl IntoIterator<Item = (i32, f32)>) -> Self {
+        let mut out: Vec<(i32, f32)> = Vec::new();
+        for (bottom, k) in beds {
+            match out.last_mut() {
+                Some(last) if last.1 == k => last.0 = bottom,
+                _ => out.push((bottom, k)),
+            }
+        }
+        if let Some(last) = out.last_mut() {
+            last.0 = i32::MIN;
+        } else {
+            out.push((i32::MIN, 1.0));
+        }
+        Self { beds: out }
+    }
+
+    /// The same rock with every erodibility multiplied by `f`.
+    pub fn scaled(mut self, f: f32) -> Self {
+        for b in &mut self.beds {
+            b.1 *= f;
+        }
+        self
+    }
+
+    fn index(&self, h: f64) -> usize {
+        self.beds
+            .iter()
+            .position(|&(bottom, _)| h > f64::from(bottom))
+            .unwrap_or(self.beds.len() - 1)
+    }
+
+    /// The erodibility of the rock at height `h`.
+    pub fn at(&self, h: f64) -> f32 {
+        self.beds[self.index(h)].1
+    }
+
+    /// Whether a resistant bed lies within [`CAPROCK_REACH`] below `h`
+    /// over weaker rock: what holds a canyon's walls up. Uniform rock
+    /// counts as one (see [`Self::uniform`]).
+    pub fn caprock(&self, h: f64) -> bool {
+        if self.beds.len() == 1 {
+            return true;
+        }
+        let i = self.index(h);
+        let floor = h - f64::from(CAPROCK_REACH);
+        let mut top = h;
+        for k in i..self.beds.len() {
+            if top < floor {
+                break;
+            }
+            let (bottom, e) = self.beds[k];
+            if e <= RESISTANT && self.beds.get(k + 1).is_some_and(|b| b.1 > e) {
+                return true;
+            }
+            top = f64::from(bottom);
+        }
+        false
+    }
+}
+
+/// The steepest wall erosion leaves in rock of erodibility `k`: steeper in
+/// hard rock, gentler in soft (ADR-0030 §2).
+fn wall_for(k: f32) -> f64 {
+    (MAX_WALL_SLOPE / f64::from(k).max(0.01).sqrt()).clamp(0.35, 1.5)
+}
+
 /// The erosion stage: the change erosion made, on its own grid.
 pub(super) struct Erosion {
     pub(super) nx: usize,
@@ -265,7 +357,9 @@ fn u_profile(d: f32, half: f32, depth: f32, reach: f32, wall: f32) -> f32 {
 impl Erosion {
     /// Erode the drainage grid's ground (`fnx`×`fnz` cells of `cell`
     /// blocks): `base` heights, the `sea`, each cell's `runoff`, m³/s, and
-    /// its `canyon` weight and its `ice` weight (`[0, 1]`, M15).
+    /// its `canyon` weight and its `ice` weight (`[0, 1]`, M15), and the
+    /// `rock` of each of its own cells (M18: half the drainage grid's
+    /// resolution, `(fnx / 2) × (fnz / 2)`).
     #[allow(clippy::too_many_arguments)] // the drainage grid's fields, each its own
     pub(super) fn build(
         fnx: usize,
@@ -276,6 +370,7 @@ impl Erosion {
         runoff: &[f64],
         canyon: &[f32],
         ice: &[f32],
+        rock: &[Hardness],
         ground: &(dyn Fn(f64, f64) -> f64 + Sync),
     ) -> Self {
         // Two by two drainage cells to one: the mean height, the summed
@@ -300,6 +395,13 @@ impl Erosion {
                 }
                 h[c] = sum as f64 / 4.0;
                 wet[c] = seas >= 2;
+            }
+        }
+        debug_assert_eq!(rock.len(), n);
+        // Canyons need a caprock (ADR-0030 §2).
+        for c in 0..n {
+            if !rock[c].caprock(h[c]) {
+                cap[c] = 0.0;
             }
         }
         let start = h.clone();
@@ -339,13 +441,15 @@ impl Erosion {
                 if h[c] <= floor {
                     continue; // a hollow's floor: erosion does not fill
                 }
+                // The rock it is cutting, now (ADR-0030 §2).
                 let f = STRENGTH
                     * (q[c] / Q_REF).sqrt()
                     * (STEP_REF / step(c, r))
-                    * (1.0 + CANYON_CUT * cap[c]);
+                    * (1.0 + CANYON_CUT * cap[c])
+                    * f64::from(rock[c].at(h[c]));
                 h[c] = (h[c] + f * floor) / (1.0 + f);
             }
-            retreat_walls(nx, nz, &mut h, &start, &wet, &cap, step);
+            retreat_walls(nx, nz, &mut h, &start, &wet, &cap, rock, step);
         }
         let delta = (0..n).map(|c| (h[c] - start[c]).min(0.0) as f32).collect();
         let mut erosion = Self {
@@ -976,9 +1080,11 @@ fn incise(
     Troughs::from_cells(FLUVIAL, (fnx, fnz), (cx, cz), cells)
 }
 
-/// Lower valley sides left steeper than [`MAX_WALL_SLOPE`] by the cutting,
+/// Lower valley sides left steeper than their rock allows ([`wall_for`];
+/// [`MAX_WALL_SLOPE`] in sandstone) by the cutting,
 /// never below the slope the ground already had: two raster sweeps, each
 /// taking the neighbours already swept.
+#[allow(clippy::too_many_arguments)] // the erosion grid's fields, each its own
 fn retreat_walls(
     nx: usize,
     nz: usize,
@@ -986,6 +1092,7 @@ fn retreat_walls(
     start: &[f64],
     wet: &[bool],
     cap: &[f64],
+    rock: &[Hardness],
     step: impl Fn(usize, usize) -> f64,
 ) {
     let at = |i: usize, j: usize, di: isize, dj: isize| {
@@ -1002,7 +1109,9 @@ fn retreat_walls(
         for (di, dj) in [(s, 0), (s, s), (0, s), (-s, s)] {
             let nb = at(i, j, di, dj);
             let below = if wet[nb] { 0.0 } else { h[nb] };
-            let wall = MAX_WALL_SLOPE + (CANYON_WALL_SLOPE - MAX_WALL_SLOPE) * cap[c];
+            // The rock the wall stands in (ADR-0030 §2).
+            let base = wall_for(rock[c].at(h[c]));
+            let wall = base + (CANYON_WALL_SLOPE - base).max(0.0) * cap[c];
             let allowed = (wall * step(c, nb)).max(start[c] - start[nb]);
             if h[c] > below + allowed {
                 h[c] = below + allowed;
@@ -1070,6 +1179,7 @@ mod tests {
                 &runoff,
                 &vec![w; fnx * fnz],
                 &vec![0.0; fnx * fnz],
+                &vec![Hardness::uniform(); (fnx / 2) * (fnz / 2)],
                 &nearest,
             )
         };
@@ -1081,6 +1191,93 @@ mod tests {
             deepest(&capped),
             deepest(&plain)
         );
+    }
+
+    /// The plateau of [`caprock_cuts_canyons`] eroded with the rock
+    /// `rock` gives every erosion cell (M18).
+    fn plateau_in(rock: Hardness) -> Erosion {
+        let (fnx, fnz) = (64usize, 64usize);
+        let mut base = vec![0i32; fnx * fnz];
+        let mut sea = vec![false; fnx * fnz];
+        for j in 0..fnz {
+            for i in 0..fnx {
+                let c = j * fnx + i;
+                if i >= fnx - 4 {
+                    sea[c] = true;
+                    base[c] = -20;
+                } else {
+                    let trough = (j as i32 - 32).abs().min(6);
+                    base[c] = 300 - 2 * i as i32 + 3 * trough;
+                }
+            }
+        }
+        let runoff = vec![0.000_05f64; fnx * fnz];
+        Erosion::build(
+            fnx,
+            fnz,
+            (128.0, 128.0),
+            &base,
+            &sea,
+            &runoff,
+            &vec![0.0; fnx * fnz],
+            &vec![0.0; fnx * fnz],
+            &vec![rock; (fnx / 2) * (fnz / 2)],
+            &cell_ground(&base, fnx, fnz),
+        )
+    }
+
+    /// Rock in the erosion stage (M18, ADR-0030 §2): the same river cuts
+    /// shale deeper than sandstone and sandstone deeper than granite; and a
+    /// hard bed under soft rock holds it up, so the cut through the shale
+    /// above it stops near the bed's top instead of going on down.
+    #[test]
+    fn rivers_cut_soft_rock_faster_than_hard() {
+        let deepest = |e: &Erosion| e.delta.iter().copied().fold(0.0f32, f32::min);
+        let one = |k: f32| plateau_in(Hardness::from_beds([(i32::MIN, k)]));
+        let (shale, sandstone, granite) =
+            (deepest(&one(2.0)), deepest(&one(1.0)), deepest(&one(0.4)));
+        assert!(
+            shale < sandstone && sandstone < granite && granite < 0.0,
+            "shale {shale}, sandstone {sandstone}, granite {granite}"
+        );
+        // Shale down to 250, quartzite below it: the cut stops near 250.
+        let bedded = plateau_in(Hardness::from_beds([(250, 2.0), (i32::MIN, 0.25)]));
+        let soft = one(2.0);
+        let held = bedded
+            .delta
+            .iter()
+            .zip(&soft.delta)
+            .filter(|(b, s)| **b > **s + 1.0)
+            .count();
+        assert!(held > 0, "the bed held nothing up");
+        assert!(
+            deepest(&bedded) > deepest(&soft),
+            "{} {}",
+            deepest(&bedded),
+            deepest(&soft)
+        );
+    }
+
+    /// Valleys open wide in soft rock and stand steep in hard (M18): the
+    /// steepest wall each rock leaves.
+    #[test]
+    fn walls_stand_steeper_in_hard_rock() {
+        assert!(wall_for(0.25) > wall_for(0.4) && wall_for(0.4) > wall_for(1.0));
+        assert!(wall_for(1.0) > wall_for(2.0) && wall_for(2.0) > wall_for(4.0));
+        assert_eq!(wall_for(1.0), MAX_WALL_SLOPE);
+    }
+
+    /// A caprock is a resistant bed near the surface over weaker rock.
+    #[test]
+    fn a_caprock_is_hard_over_soft() {
+        // Shale above 400, a hard bed from 400 to 260, shale below.
+        let cap = Hardness::from_beds([(400, 2.0), (260, 0.5), (i32::MIN, 2.0)]);
+        assert!(cap.caprock(300.0), "standing on it");
+        assert!(cap.caprock(500.0), "100 blocks of shale over it");
+        assert!(!cap.caprock(600.0), "too far down");
+        assert!(!cap.caprock(200.0), "below it");
+        assert!(!Hardness::from_beds([(260, 2.0), (i32::MIN, 0.5)]).caprock(300.0));
+        assert!(Hardness::uniform().caprock(0.0));
     }
 
     /// Glacial troughs (M15 task 3): a river's V in glaciated mountains is
@@ -1117,6 +1314,7 @@ mod tests {
                 &runoff,
                 &vec![0.0; fnx * fnz],
                 &vec![ice; fnx * fnz],
+                &vec![Hardness::uniform(); (fnx / 2) * (fnz / 2)],
                 &nearest,
             )
         };
@@ -1201,6 +1399,7 @@ mod tests {
                 &start,
                 &vec![false; nx * nz],
                 &vec![cap; nx * nz],
+                &vec![Hardness::uniform(); nx * nz],
                 step,
             );
             h[centre + 1]

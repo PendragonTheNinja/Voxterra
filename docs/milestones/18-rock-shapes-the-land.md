@@ -116,7 +116,7 @@ the checklist will test *Landscape reflects rock*; today nothing can.
 0. **This spec and ADR-0030.** **Written 2026-12-08.**
 1. **Rock in the erosion stage**: the erodibility table; incision and
    wall slope by the rock at the eroding surface; canyons need a caprock.
-   One generator version.
+   One generator version. **Built 2026-12-08 (version 32).**
 2. **Stripping to resistant beds**: the layer, its depth by relief and
    climate, its readout names (cuesta, hogback, bench); dykes and plutons
    standing proud. One generator version.
@@ -158,3 +158,27 @@ the checklist will test *Landscape reflects rock*; today nothing can.
 - **Cliffs everywhere.** A stripping depth that is too deep, or applied
   on plains, would cut a step at every contact. Its depth fades with
   relief and height above the sea, and the walk judges it.
+
+## Task 1 as built (2026-12-08, `GENERATOR_VERSION` 32)
+
+- `geology::erodibility(rock, wet)`: loose sediment 4, weak rock 2,
+  evaporites 1–3 and carbonates 0.5–1.6 by wetness (precipitation over
+  the aridity threshold, smoothstep 0.5–1.5), volcanics and schist 0.6,
+  plutons and high-grade rock 0.4, quartzite and hornfels 0.25, the rest 1.
+- Each erosion cell carries a `Hardness` profile: the beds of its column
+  down to 1 500 blocks below the surface. Incision is scaled by the
+  erodibility at the cell's current height, so a river slows on reaching
+  a hard bed; a wall's slope is `0.6/√k` (0.35–1.5). A canyon is cut only
+  where a bed harder than 0.6 lies within 120 blocks of the top.
+- The land's mean erodibility is normalised to 1, so the total cut stays
+  M15's and only its distribution moves (without this, erosion doubled
+  and the M14 water suite failed).
+- Test `valleys_are_cut_deeper_in_soft_rock`: on twin networks, soft rock
+  cut 0.8 blocks deeper than uniform rock and hard rock 10.9 shallower.
+- `rivers_run_in_valleys_not_slots` now excuses the levee of a higher
+  river within 40 blocks (25 slots in 94 490 samples, all such levees);
+  `no_dry_lines_cross_a_pond` samples across the world (7 338 ponds, 4
+  dry lines).
+- World creation (drainage, release, container): 9.0 s → 9.6 s, +6%
+  against criterion 9's 20%.
+

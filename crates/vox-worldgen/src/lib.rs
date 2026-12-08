@@ -277,6 +277,9 @@ const SLOPE_STEP: i64 = 8;
 /// so each terrace's tread is 1 / this wide; how far before a step a
 /// tread's lip begins; and the most it is laid on the ground.
 const TERRACE_SLOPE: f32 = 0.25;
+/// How deep below an erosion cell's ground its rock is read: deeper than
+/// any valley the stage cuts (M18).
+const EROSION_ROCK_DEPTH: i64 = 1_500;
 const TERRACE_LIP: f32 = 1.5;
 const MAX_APRON: i64 = 12;
 
@@ -537,7 +540,12 @@ pub enum DrainageSource {
 ///   blocks below) or sinter, terraced on a slope with a pool on each
 ///   tread, every pool held on all four sides. Sulphur crusts round
 ///   fumaroles near summits and in calderas.
-pub const GENERATOR_VERSION: u32 = 31;
+///   32 — M18 task 1: rock in the erosion stage (ADR-0030 §§1–2). Each
+///   rock's erodibility (carbonates and evaporites by rain) multiplies the
+///   stream-power incision at the height a cell has been cut to, the mean
+///   over the land made 1; walls stand steeper in hard rock; canyons need
+///   a caprock.
+pub const GENERATOR_VERSION: u32 = 32;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -927,9 +935,27 @@ impl Generator {
                 };
                 (h, flood, self.ice_weight(x, z, base))
             },
+            |x, z, top| self.erosion_rock(x, z, top),
             self.climate(),
             self.shape,
         )
+    }
+
+    /// The rock the erosion stage cuts at a column (M18, ADR-0030 §2):
+    /// its beds' erodibility from `top` down to the deepest any valley
+    /// reaches, in its climate.
+    pub(crate) fn erosion_rock(&self, x: i64, z: i64, top: i64) -> drainage::Hardness {
+        let strata = self.geology().strata(&self.elevation, x, z);
+        let (sea_c, precip) = self.climate().sample(x, z);
+        let wet = precip / biome::aridity_threshold(climate::temperature_at(sea_c, top.max(0)));
+        let mut beds = Vec::new();
+        strata.runs(top - EROSION_ROCK_DEPTH, top, |low, _, rock| {
+            beds.push((
+                (low - 1).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+                geology::erodibility(rock, wet),
+            ));
+        });
+        drainage::Hardness::from_beds(beds)
     }
 
     /// The elevation field's surface, and the same with the landform layers
@@ -2480,6 +2506,61 @@ mod tests {
         }
     }
 
+    /// Rock in the erosion stage (M18 criterion 4, ADR-0030 §2): against a
+    /// twin network built on the same ground with every rock alike, the
+    /// valleys in soft rock are cut deeper and those in hard rock less
+    /// deep — rock moves erosion from hard ground to soft.
+    #[test]
+    fn valleys_are_cut_deeper_in_soft_rock() {
+        let g = Generator::new(0x7e22ac0de, WorldShape::DEFAULT);
+        let d = g.drainage();
+        let _ = (g.climate(), g.process_map());
+        let twin = DrainageMap::build_on(
+            &g.elevation,
+            |x, z| {
+                let (base, s, _, flood) = g.landformed_flood(x, z);
+                (s.height, flood, g.ice_weight(x, z, base))
+            },
+            |_, _, _| drainage::Hardness::uniform(),
+            g.climate(),
+            g.shape,
+        );
+        let (nx, nz) = d.cells();
+        let (cw, ch) = d.cell_blocks();
+        // (cells, summed change in cut) for soft and hard rock.
+        let (mut soft, mut hard) = ((0u32, 0.0f64), (0u32, 0.0f64));
+        for j in (0..nz).step_by(3) {
+            for i in (0..nx).step_by(3) {
+                let (x, z) = (
+                    ((i as f64 + 0.5) * cw) as i64,
+                    ((j as f64 + 0.5) * ch) as i64,
+                );
+                let top = g.landformed(x, z).1.height;
+                if top < 20 || d.is_sea(i, j) {
+                    continue;
+                }
+                let (cut, twin_cut) = (d.erosion(i, j), twin.erosion(i, j));
+                if cut > -1.0 && twin_cut > -1.0 {
+                    continue;
+                }
+                let k = g.erosion_rock(x, z, top).at(top as f64);
+                let more = f64::from(twin_cut - cut); // > 0: cut deeper with rock
+                if k >= 1.5 {
+                    soft = (soft.0 + 1, soft.1 + more);
+                } else if k <= drainage::RESISTANT {
+                    hard = (hard.0 + 1, hard.1 + more);
+                }
+            }
+        }
+        let (s, h) = (soft.1 / f64::from(soft.0), hard.1 / f64::from(hard.0));
+        eprintln!(
+            "soft {} cells {s:.1} deeper; hard {} cells {h:.1} deeper",
+            soft.0, hard.0
+        );
+        assert!(soft.0 > 500 && hard.0 > 500, "{soft:?} {hard:?}");
+        assert!(s > 0.0 && h < 0.0, "soft {s:.1}, hard {h:.1}");
+    }
+
     /// Volcanoes and hot springs in the LOD as near (M17 criterion 7): at
     /// stride 1 a node over one volcano of each kind, and over a spring,
     /// has full resolution's heights and tops; far off, the nodes it
@@ -3285,6 +3366,8 @@ mod tests {
     /// pool above is near, it may).
     #[test]
     fn rivers_run_in_valleys_not_slots() {
+        // `rivers::POND_REACH`: how far a river's bank keeps its level.
+        const LEVEE_FLAT: i64 = 24;
         let slots = |g: &Generator, columns: &mut dyn Iterator<Item = (i64, i64)>| {
             let (mut banks, mut slots) = (0u32, Vec::new());
             for (x, z) in columns {
@@ -3310,7 +3393,27 @@ mod tests {
                     .map(|(dx, dz)| wet_top(&g.ground(x + dx, z + dz).1))
                     .max()
                     .unwrap_or(i64::MIN);
-                if s.height > highest + 8 {
+                if s.height <= highest + 8 {
+                    continue;
+                }
+                // Nor where it is the levee of higher water farther off:
+                // a river's bank holds its level out to the pond reach
+                // and falls at 45° beyond (`rivers`), so where a slower
+                // river runs above a torrent a few tens of blocks away —
+                // a hanging valley over a gorge, common since rock made
+                // hard reaches steep (M18) — the bank between them stands
+                // over the lower water, and should.
+                let levee = (-20..=20i64)
+                    .flat_map(|j| (-20..=20i64).map(move |i| (2 * i, 2 * j)))
+                    .filter(|&(dx, dz)| dx * dx + dz * dz <= 40 * 40)
+                    .map(|(dx, dz)| {
+                        let k = ((dx * dx + dz * dz) as f64).sqrt() as i64;
+                        let w = wet_top(&g.ground(x + dx, z + dz).1);
+                        w.saturating_add(1 - (k - LEVEE_FLAT).max(0))
+                    })
+                    .max()
+                    .unwrap_or(i64::MIN);
+                if s.height > levee + 1 {
                     slots.push((x, z, s.height - n.level));
                 }
             }
@@ -3390,12 +3493,13 @@ mod tests {
         let (nx, nz) = d.cells();
         let (cw, ch) = d.cell_blocks();
         let (mut ponds, mut lines) = (0u32, Vec::new());
-        let mut look = |x0: i64, z0: i64, span: i64| {
+        let mut look = |x0: i64, z0: i64, span: i64| -> u32 {
+            let mut found = 0;
             for z in z0..z0 + span {
                 for x in x0..x0 + span {
                     let (s, w) = g.ground(x, z);
                     if w.body == Body::Lake {
-                        ponds += 1;
+                        found += 1;
                         continue;
                     }
                     if wet_top(&w) >= s.height || w.near.is_none() {
@@ -3422,14 +3526,23 @@ mod tests {
                     }
                 }
             }
+            found
         };
         // The owner's view, then the lowland rivers of one region.
-        look(29_120, 7_820, 80);
-        for j in (100..nz).step_by(97).take(4) {
-            for i in (100..nx).step_by(97).take(4) {
+        ponds += look(29_120, 7_820, 80);
+        // Until enough ponds are found. (Until M18 the owner's view alone
+        // held 219 pond columns and sixteen river cells none; rock moved
+        // that view's river, and ponds are found along rivers anywhere.)
+        let mut cells = 0;
+        'cells: for j in (100..nz).step_by(37) {
+            for i in (100..nx).step_by(37) {
+                cells += 1;
+                if ponds > 400 || cells > 2_000 {
+                    break 'cells;
+                }
                 let (_, _, q, _) = d.cell(i, j);
                 if q >= 0.05 && !d.is_lake(i, j) && !d.is_sea(i, j) {
-                    look((i as f64 * cw) as i64, (j as f64 * ch) as i64, cw as i64);
+                    ponds += look((i as f64 * cw) as i64, (j as f64 * ch) as i64, cw as i64);
                 }
             }
         }
@@ -4023,7 +4136,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (31, 0x2492_c210_de6e_e0dc);
+        const PINNED: (u32, u64) = (32, 0x9fb4_9740_0243_3b90);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

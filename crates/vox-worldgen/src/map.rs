@@ -399,6 +399,7 @@ pub(crate) mod tests {
                 let p = g.processes(x, z);
                 (g.landformed(x, z).1.height, p.flood, p.ice)
             },
+            |x, z, top| g.erosion_rock(x, z, top),
             &climate,
             shape,
         );
@@ -1667,6 +1668,53 @@ mod geology_map {
         for (name, v) in rocks {
             println!("  {name:<26} {:5.1}%", 100.0 * v as f64 / (px * px) as f64);
         }
+    }
+
+    /// How rock changed the erosion stage's cut (M18 task 1): against a
+    /// twin network on the same ground with every rock alike, each
+    /// drainage cell red where rock let the rivers cut deeper, blue where
+    /// it held them up, grey land and dark sea; and the land's mean cut in
+    /// soft and hard rock.
+    #[test]
+    #[ignore]
+    fn erosion_rock_map() {
+        let (g, _, dir) = map_world();
+        let d = g.drainage();
+        let _ = (g.climate(), g.process_map());
+        let twin = crate::drainage::DrainageMap::build_on(
+            g.elevation(),
+            |x, z| {
+                let (base, s, _, flood) = g.landformed_flood(x, z);
+                (s.height, flood, g.ice_weight(x, z, base))
+            },
+            |_, _, _| crate::drainage::Hardness::uniform(),
+            g.climate(),
+            g.shape(),
+        );
+        let (nx, nz) = d.cells();
+        let mut img = vec![0u8; nx * nz * 3];
+        for j in 0..nz {
+            for i in 0..nx {
+                let k = (j * nx + i) * 3;
+                let c = if d.is_sea(i, j) {
+                    [40, 50, 70]
+                } else {
+                    let more = f64::from(twin.erosion(i, j) - d.erosion(i, j));
+                    let t = (more.abs() / 40.0).min(1.0);
+                    let mix =
+                        |a: u8, b: u8| (f64::from(a) + (f64::from(b) - f64::from(a)) * t) as u8;
+                    if more > 0.0 {
+                        [mix(170, 220), mix(170, 40), mix(170, 30)]
+                    } else {
+                        [mix(170, 30), mix(170, 80), mix(170, 220)]
+                    }
+                };
+                img[k..k + 3].copy_from_slice(&c);
+            }
+        }
+        let path = dir.join(format!("erosion-rock-{:x}.png", g.seed()));
+        write_png(&path, nx as u32, nz as u32, &img).unwrap();
+        println!("{} ({nx}×{nz} drainage cells)", path.display());
     }
 
     #[test]

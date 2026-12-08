@@ -1899,6 +1899,75 @@ pub fn rock_class(rock: BlockId) -> RockClass {
     }
 }
 
+/// How fast a rock is worn, relative to sandstone's 1 (M18, ADR-0030
+/// §1); higher wears faster. `wet` is the column's rain over Köppen's
+/// aridity threshold: carbonates and evaporites dissolve where it rains
+/// and are among the hardest rocks where it does not.
+pub fn erodibility(rock: BlockId, wet: f32) -> f32 {
+    let dissolve = crate::climate::smoothstep(0.5, 1.5, wet);
+    match rock {
+        r::TILL
+        | r::LOESS
+        | r::SAND
+        | r::RED_SAND
+        | r::GRAVEL
+        | r::RIVER_GRAVEL
+        | r::BLACK_SAND
+        | r::VOLCANIC_ASH
+        | r::PUMICE
+        | r::SCORIA
+        | r::SILT
+        | r::CLAY
+        | r::MUD
+        | r::PEAT => 4.0,
+        r::SHALE
+        | r::FOSSIL_SHALE
+        | r::SILTSTONE
+        | r::COAL
+        | r::FOSSIL_COAL
+        | r::CHALK
+        | r::FOSSIL_CHALK
+        | r::TUFF
+        | r::SERPENTINITE
+        | r::BADLANDS_ORANGE
+        | r::BADLANDS_RED
+        | r::BADLANDS_TAN => 2.0,
+        r::ROCK_SALT | r::GYPSUM => 1.0 + 2.0 * dissolve,
+        r::LIMESTONE
+        | r::FOSSIL_LIMESTONE
+        | r::DOLOSTONE
+        | r::STROMATOLITE
+        | r::MARBLE
+        | r::TRAVERTINE => 0.5 + 1.1 * dissolve,
+        r::BASALT
+        | r::ANDESITE
+        | r::DACITE
+        | r::RHYOLITE
+        | r::OBSIDIAN
+        | r::SCHIST
+        | r::GREENSTONE
+        | r::SINTER => 0.6,
+        r::GRANITE
+        | r::GRANODIORITE
+        | r::DIORITE
+        | r::GABBRO
+        | r::PERIDOTITE
+        | r::PEGMATITE
+        | r::DOLERITE
+        | r::GNEISS
+        | r::MIGMATITE
+        | r::AMPHIBOLITE
+        | r::BLUESCHIST
+        | r::ECLOGITE
+        | r::BANDED_IRON
+        | r::CHERT
+        | r::FLINT => 0.4,
+        r::QUARTZITE | r::HORNFELS => 0.25,
+        // Sandstone, conglomerate, phyllite, slate, and anything else.
+        _ => 1.0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -166,3 +166,13 @@ scale, `STRIP_MAX`, karst and dome densities. Nothing is written to
 - **A neighbourhood mean of resistance per column** (relief from the
   difference). Needs dozens of columns' strata per column; the stripping
   rule needs only the column's own.
+
+## As built: task 1 (2026-12-08)
+
+The erodibility table is applied with the land's mean normalised to 1,
+which this ADR did not say: without it the total erosion roughly doubled
+and lakes lost their shores. Hardness therefore moves erosion between
+rocks rather than adding to it. The table's scale is a constant, not yet
+a `geology::Params` field; it becomes one with the other tunables when
+world options are built (ADR-0028 §7).
+

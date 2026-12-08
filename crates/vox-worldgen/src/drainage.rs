@@ -41,6 +41,7 @@ mod hollows;
 mod rivers;
 pub use cache::{CacheKey, FORMAT_VERSION as CACHE_FORMAT_VERSION};
 use erosion::Erosion;
+pub use erosion::{Hardness, RESISTANT};
 pub use hollows::Cover;
 pub use rivers::{Bed, Body, MAX_FLOW, Near, RiverKind, STREAM_FROM_M3S, Water, river_kind};
 
@@ -183,6 +184,7 @@ impl DrainageMap {
         Self::build_on(
             elevation,
             |x, z| (elevation.height(x, z), 0.0, 0.0),
+            |_, _, _| Hardness::uniform(),
             climate,
             shape,
         )
@@ -195,10 +197,12 @@ impl DrainageMap {
     /// meander noise. The
     /// generator passes the elevation field with the landform layers that
     /// come before the network (M15, ADR-0026 §4); [`Self::build`] the
-    /// elevation field alone.
+    /// elevation field alone. `rock(x, z, top)` gives the rock the erosion
+    /// stage cuts at a column, from `top` down (M18, ADR-0030 §2).
     pub fn build_on(
         elevation: &Elevation,
         ground: impl Fn(i64, i64) -> (i64, f32, f32) + Sync,
+        rock: impl Fn(i64, i64, i64) -> Hardness + Sync,
         climate: &ClimateMap,
         shape: WorldShape,
     ) -> Self {
@@ -278,6 +282,45 @@ impl DrainageMap {
                 }
             })
             .collect();
+        // The rock of each erosion cell (two by two drainage cells), from
+        // the highest of its cells' ground down.
+        let hardness: Vec<Hardness> = (0..(nx / 2) * (nz / 2))
+            .into_par_iter()
+            .map(|c| {
+                let (i, j) = (c % (nx / 2), c / (nx / 2));
+                let top = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                    .iter()
+                    .map(|&(di, dj)| base[(2 * j + dj) * nx + 2 * i + di])
+                    .max()
+                    .unwrap_or(0);
+                let x = ((2 * i + 1) as f64 * cell_x).floor() as i64;
+                let z = ((2 * j + 1) as f64 * cell_z).floor() as i64;
+                rock(x, z, i64::from(top))
+            })
+            .collect();
+        // Rock redistributes erosion; it does not add to it. The stage's
+        // strength was calibrated with every rock alike (ADR-0019), so the
+        // mean erodibility of the land at its surface is made 1 (ADR-0030
+        // §2): shale is cut faster and granite slower than before, the
+        // world as a whole as much.
+        let land: Vec<f32> = hardness
+            .iter()
+            .enumerate()
+            .filter_map(|(c, h)| {
+                let (i, j) = (c % (nx / 2), c / (nx / 2));
+                let f = (2 * j) * nx + 2 * i;
+                (!sea[f]).then(|| h.at(f64::from(base[f])))
+            })
+            .collect();
+        let mean = if land.is_empty() {
+            1.0
+        } else {
+            land.iter().map(|&k| f64::from(k)).sum::<f64>() / land.len() as f64
+        };
+        let hardness: Vec<Hardness> = hardness
+            .into_iter()
+            .map(|h| h.scaled((1.0 / mean) as f32))
+            .collect();
         let erosion = Erosion::build(
             nx,
             nz,
@@ -287,6 +330,7 @@ impl DrainageMap {
             &carving,
             &canyon,
             &ice,
+            &hardness,
             &|x, z| ground(x.floor() as i64, z.floor() as i64).0 as f64,
         );
         let height: Vec<i32> = (0..nx * nz)
