@@ -1,0 +1,160 @@
+# Milestone 18 — Rock Shapes the Land
+
+**Goal:** the land's shape follows its rock. Hard beds stand as ridges,
+ledges and caprock, and soft ones are worn into the valleys between.
+Limestone dissolves into karst where it rains. A geologist reading a
+landscape should be able to say which bed holds up each cliff and why a
+valley runs where it does, as on Earth: the cuesta's scarp is the
+sandstone's edge, the hogback is the upturned limestone, the dome is the
+granite, and the sinkholes are where the limestone is.
+
+The third of the five geology milestones. The design is
+`docs/geology.md` §10 (*Landscape from rock*) and §2's checklist entry
+*Landscape reflects rock*; read them first. Milestones 14 and 15 shaped
+the land from climate alone (ADR-0019, ADR-0026); milestone 16 put rock
+under it (ADR-0028) and milestone 17 put heat into it (ADR-0029). This
+milestone joins them: rock takes part in erosion and in the landform
+layers. The decisions are ADR-0030.
+
+**Status: spec written 2026-12-08** (the owner: "Let's do all of the
+geology milestones and then I will give you some benches and tests").
+Built in task order below; each task is committed when it is done, and
+the owner's walk and bench close it with M16's and M17's.
+
+## Why this milestone exists
+
+After M17 every column has rock, but the land does not know it:
+
+- **The erosion stage cuts every rock alike** (ADR-0019). A shale
+  lowland and a quartzite ridge are worn at the same rate, so a fold
+  belt is noise-shaped hills, not the long parallel ridges of the
+  Appalachians' Valley and Ridge; a dyke does not stand out of the
+  plain; a granite pluton is no higher than the slate round it.
+- **M15's landforms are placed by climate and noise.** Mesas step at
+  heights drawn from noise, not at a sandstone over a shale; inselbergs
+  stand where a lattice puts them, not where granite is; canyons cut
+  where it is dry, whatever the rock.
+- **There is no karst.** Limestone is in the strata of every platform
+  and the land on it looks like any other.
+
+A geologist would see each of these at once. `docs/geology.md` §2 says
+the checklist will test *Landscape reflects rock*; today nothing can.
+
+## What it builds
+
+- **Rock in the erosion stage.** Each rock has an erodibility; the
+  stream-power incision of ADR-0019 is multiplied by the erodibility of
+  the rock at the surface it is cutting, re-read as it cuts down, and the
+  steepest wall erosion leaves follows the rock. So rivers cut quickly
+  through shale and are held up by hard beds (knickpoints, waterfalls),
+  valleys open in soft rock and narrow into gorges in hard, and a fold
+  belt's hard beds are left standing as ridges.
+- **Stripping to resistant beds**, at block scale: on uplands and slopes
+  soft rock is worn down to the next resistant bed beneath it, a few
+  tens of blocks at most. Where beds dip, this leaves cuestas (a gentle
+  back on the bed's top, a scarp at its edge); where they stand steep,
+  hogbacks; where they are flat, structural benches on every hillside;
+  dykes and plutons stand proud of softer country rock. It only ever
+  lowers ground, so a ridge is always made of its own bed.
+- **M15's landforms find their rock.** A mesa's caprock and every bench
+  is the top of a real resistant bed; inselbergs and tors stand on
+  granite and gneiss; canyons need a caprock.
+- **Karst** on limestone, dolostone and marble where water dissolves it:
+  dolines (sinkholes) and their merged hollows, uvalas, in humid
+  climates; limestone pavement where ice scraped the soil off; cones and
+  towers in the wet tropics (Guilin, Ha Long at the coast).
+- **Fault scarps and salt domes.** A rift's walls stand as stepped
+  normal-fault scarps rather than smooth ramps; salt from deep
+  evaporite beds rises as domes through what lies on it, standing as
+  low hills in deserts and sunk as hollows where rain dissolves it.
+
+## Acceptance criteria
+
+1. **ADR first**: ADR-0030 — the erodibility table, how the erosion
+   stage reads rock, the stripping layer, karst, scarps and domes, and
+   their costs. Every tunable is a field of a `Params`.
+2. **Instruments**: a rock-relief map (where the stripping layer lowered
+   ground, and by how much) and the erodibility on the bedrock map; the
+   readout names a karst landform, a cuesta or a hogback where it stands
+   on one.
+3. **Landscape reflects rock**, as tests over many seeds: across the
+   land, hard rock stands higher than soft rock round it (the mean height
+   of resistant outcrop above that of soft outcrop within the same few
+   kilometres); a stripped column's surface is the top of a resistant bed
+   or at most the stripping depth below its old ground; nothing raises
+   ground.
+4. **Rivers obey the rock**: a reach in hard rock is steeper than one in
+   soft rock of the same discharge (knickpoints), and valleys are wider
+   in soft rock than in hard.
+5. **M15's landforms on their rock**: every mesa top and bench is
+   underlain by a resistant bed at its tread; every inselberg and tor
+   stands on plutonic or high-grade metamorphic rock; canyon walls cut a
+   caprock.
+6. **Karst where Earth has it**: dolines only on carbonate (or gypsum)
+   outcrop with enough rain; pavement only where ice lay; towers and
+   cones only in the wet tropics on thick carbonate; none holds water
+   that would stand above air.
+7. **Scarps and domes**: a rift's walls step down in faults; every salt
+   dome rises from a salt bed at depth and pierces only what is younger.
+8. **The earlier milestones still hold**: every biome and every
+   landform in every world; every M14 water test; every M16 and M17
+   geology test, updated only where this milestone deliberately changes
+   them (and listed in the retrospective).
+9. **Sound and fast**: determinism and per-chunk independence;
+   `GENERATOR_VERSION` bumped and the fingerprint re-pinned at every
+   terrain change; world creation within 20% of M17's (the erosion stage
+   now reads rock); chunk generation within ~15% of M17's; `--bench`
+   within ~10%.
+10. **The owner's walk** — a cuesta from its back to its scarp; a fold
+    belt's ridges and valleys; a river through a gorge in hard rock and
+    out into a valley in soft; a karst plateau of sinkholes; a tower
+    karst; a rift's fault scarps — and a retrospective with maps and
+    sections.
+
+## Tasks (in order)
+
+0. **This spec and ADR-0030.** **Written 2026-12-08.**
+1. **Rock in the erosion stage**: the erodibility table; incision and
+   wall slope by the rock at the eroding surface; canyons need a caprock.
+   One generator version.
+2. **Stripping to resistant beds**: the layer, its depth by relief and
+   climate, its readout names (cuesta, hogback, bench); dykes and plutons
+   standing proud. One generator version.
+3. **M15's landforms on their rock**: mesa and bench treads at resistant
+   beds' tops; inselbergs and tors on granite and gneiss. One generator
+   version.
+4. **Karst**: dolines and uvalas, pavement, cones and towers. New
+   blocks only if needed (limestone pavement is the bed's own rock). One
+   generator version.
+5. **Fault scarps and salt domes.** One generator version.
+6. **Every world, the gallery, the retrospective draft.**
+
+## Non-goals
+
+- **Caves, sinking streams, dry valleys and karst springs.** A doline
+  here is a hollow at the surface; where its water goes is milestone 19's
+  (caves and groundwater), which will connect the two. Karst rivers keep
+  flowing on the surface until then.
+- **Ore.** Milestone 20.
+- **Rock in the soil.** A soil's colour and texture by its parent rock
+  is a vegetation-milestone question; this one changes shape, not soil.
+- **Re-running erosion when the player digs.** Generation only.
+- **Glaciers of salt and active faulting.** Domes and scarps are as they
+  stand today.
+
+## Risks
+
+- **The erosion stage gets slower.** It runs once at world creation; it
+  now reads a column's strata per cell (once, cached) and a table per
+  pass. Measured against M17's world creation, and the budget is in
+  criterion 9.
+- **Every block-scale column pays for the stripping layer**, which needs
+  the column's strata at the ground. The chunk generator already builds
+  them per chunk column; `ground()` must share them rather than build them
+  twice, or chunk generation and the LOD both slow down. Measured.
+- **Water tests.** Lowering ground changes where water stands. The layer
+  runs before the drainage network, as M15's layers do, so the network
+  sees it; the M14 suite is the check.
+- **Cliffs everywhere.** A stripping depth that is too deep, or applied
+  on plains, would cut a step at every contact. Its depth fades with
+  relief and height above the sea, and the walk judges it.

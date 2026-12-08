@@ -1,0 +1,168 @@
+# ADR-0030: Rock in the landscape — erodibility, stripping and karst
+
+- **Status:** Proposed (2026-12-08, milestone 18). To be accepted with the
+  milestone's retrospective, after the owner's walk.
+- **Context:** The land is shaped in three stages (ADR-0017, ADR-0019,
+  ADR-0026): the elevation field, the landform layers before the drainage
+  network (M15: mesas, deposits, inselbergs; M17: volcanoes), and the
+  network's erosion and rivers. None of them reads rock: the erosion
+  stage's stream-power law has one constant for the whole world, and
+  M15's layers are placed by climate and noise. Since M16 every column
+  has a stack of units (`geology::Units`, ADR-0028) whose geometry is a
+  function of the column alone. `docs/geology.md` §10 asks for three
+  couplings: differential erosion, M15's layers anchored to their rocks,
+  and the rock landforms (karst, fault scarps, salt domes; volcanoes were
+  M17's). The constraints are the usual ones: every chunk generates alone,
+  the LOD samples the same `ground()`, everything is deterministic and
+  tiles with the torus, and the cost is measured.
+
+## Decision
+
+### 1. Every rock has an erodibility
+
+A table, `geology::erodibility(rock, aridity) -> f32`, relative to
+sandstone (1.0). Higher wears faster. From Earth's relative rates
+(stream-power K and weathering studies), rounded to make the classes
+plain:
+
+| Class | Rocks | Erodibility |
+|---|---|---|
+| Loose | till, loess, sand, gravel, volcanic ash, pumice, scoria | 4.0 |
+| Weak | shale, siltstone, coal, chalk, tuff, serpentinite | 2.0 |
+| Evaporites | rock salt, gypsum | 3.0 (humid) to 1.0 (arid) |
+| Carbonates | limestone, dolostone, marble | 1.6 (humid) to 0.5 (arid) |
+| Ordinary | sandstone, red sandstone, conglomerate, phyllite, slate | 1.0 |
+| Strong | basalt, andesite, dacite, rhyolite, obsidian, schist | 0.6 |
+| Hard | granite, granodiorite, diorite, gabbro, pegmatite, gneiss, amphibolite, blueschist, eclogite, banded iron, chert | 0.4 |
+| Hardest | quartzite, hornfels | 0.25 |
+
+Carbonates and evaporites are the two that dissolve: they are weak where
+it rains and among the hardest where it does not (the limestone of the
+Grand Canyon's rim; the Kaibab against the humid Appalachian valleys).
+`aridity` is the column's precipitation over Köppen's threshold (M13),
+blended between the two values over 0.5–1.5. A rock is **resistant**
+at 0.6 or less.
+
+### 2. The erosion stage reads the rock it cuts
+
+The stream-power incision of ADR-0019 is multiplied by the erodibility
+of the rock at each erosion cell's current height, re-read on every pass
+as the cell is lowered. Each erosion cell keeps its column's units, from
+its centre, built once when the stage starts. So a river cuts fast
+through shale until it reaches a hard bed, which holds it up; the
+knickpoint is where the bed is. The steepest wall erosion leaves
+(`MAX_WALL_SLOPE`, 0.6) is multiplied by `1 / √erodibility`, clamped to
+0.35–1.5, so valleys open wide in soft rock and stand as gorges in hard.
+The canyon weight (M15, flash-flood uplands) applies only where the
+column has a resistant bed within 120 blocks of its surface over a weaker
+one (a caprock); a dry upland of shale is worn to badlands, not cut into
+canyons.
+
+### 3. Stripping to resistant beds
+
+A block-scale landform layer, after the volcanoes and before the
+drainage network (so rivers find the valleys it opens): soft rock is
+stripped down to the next resistant bed below the ground, at most a
+depth `A`:
+
+`h' = max(h − A, top of the highest resistant bed at or below h)`,
+where a column whose surface rock is resistant keeps `h`.
+
+`A` is `STRIP_MAX` (40 blocks) times a smoothstep of the column's relief
+and a smoothstep of its height over the first 80 blocks above the sea, so
+plains and coasts keep their ground; it is the column's own and needs no
+neighbour. It only lowers ground, and never into a hard bed, so:
+
+- where beds dip gently, the hard bed's top is laid bare as a cuesta's
+  back and its edge stands as a scarp `A` high over the soft rock beyond;
+- where they stand steep, the hard bed's outcrop is a hogback;
+- where they are flat, each hard bed is a bench on every slope that
+  crosses it;
+- dykes, sills and plutons stand proud of softer rock round them, and a
+  pluton's hornfels aureole as a rim (Dartmoor, the Henry Mountains).
+
+The layer needs the column's strata at the ground. The chunk generator
+builds them for its chunk column already; `ground()` shares them rather
+than building them twice. The LOD sampler builds them for its cells
+already.
+
+The readout names **cuesta**, **hogback** or **structural bench** from
+the resistant bed's dip where the layer stripped to it.
+
+### 4. M15's landforms on their rock
+
+- **Mesas and benches:** a tread is the top of a resistant bed in the
+  column, the nearest to the height M15's layer would have chosen;
+  where there is no resistant bed within reach there is no step.
+- **Inselbergs and tors** keep their lattice but stand only where the
+  rock at the ground is plutonic or high-grade metamorphic (the
+  bornhardts of granite shields; Dartmoor's granite tors).
+- **Canyons** need a caprock (§2).
+
+### 5. Karst
+
+On carbonate (and gypsum) outcrop, where rain at least meets the aridity
+threshold, by a lattice of sites as M15's inselbergs and M17's vents are:
+
+- **Dolines:** bowls 10–60 blocks across and a quarter to a third as
+  deep, dense where the rock is pure and the rain heavy; where several
+  merge, an **uvala**. A doline is dry: its water goes underground. It is
+  laid after the network, as M17's springs are, so the network makes no
+  lake of it.
+- **Pavement:** where the last ice age's ice lay (M15's glaciation) on
+  carbonate, the ground is bare rock (no soil), cut by grikes a block
+  wide and one to three deep.
+- **Cones and towers** (fengcong, fenglin): in the wet tropics on
+  carbonate at least 150 blocks thick, steep-sided hills 40–200 high on a
+  lattice, round-topped cones where they crowd, sheer towers rising from
+  a plain where they stand apart. Built as M15's inselbergs are, before
+  the network, so rivers wind between them; where the plain is below the
+  sea they are islands (Ha Long).
+
+Disappearing streams, dry valleys and resurgences need water to go
+underground and come out again: milestone 19's, with the caves.
+
+### 6. Fault scarps and salt domes
+
+- **Fault scarps:** the elevation field's rift walls (a smooth ramp from
+  the floor to the shoulder) become two to four normal-fault steps, each
+  a steep scarp and a back-tilted block, from a hash along the rift.
+- **Salt domes:** a lattice of sites kept where a column has a salt bed
+  more than 300 blocks down. A dome is a cylinder of rock salt 300–1 500
+  blocks across rising from the bed, with gypsum caprock, piercing what
+  lies above it (younger only: its units are edited as an intrusion's
+  are, ADR-0029 §3) and bending the beds round it upward. At the surface
+  it is a low hill in arid climates and a hollow (often a lake) in humid
+  ones, where the salt has dissolved.
+
+### 7. Options
+
+Every tunable is a field of `geology::Params`: the erodibility table's
+scale, `STRIP_MAX`, karst and dome densities. Nothing is written to
+`world.meta` until world options are (ADR-0028 §7).
+
+## Consequences
+
+- The land changes everywhere rock varies: this milestone's tasks 1 and
+  2 change most of the world's terrain, and each bumps
+  `GENERATOR_VERSION`.
+- *Landscape reflects rock* (`docs/geology.md` §2) becomes tests.
+- Rivers' knickpoints sit on hard beds, so M14's waterfalls (drawn at
+  steps) appear where Earth has them.
+- `ground()` needs the column's strata. Where it did not have them (the
+  drainage network's sampling, `landform()`), it builds them: a cost,
+  measured against criterion 9's budget.
+- Karst hollows are where milestone 19's caves will open to the surface.
+
+## Alternatives considered
+
+- **Raise hard beds rather than lower soft ones.** The rock above a
+  raised surface is the unit above it, which is soft, so a ridge would be
+  made of the wrong rock. Lowering keeps every surface on its own bed.
+- **Stripping on the erosion grid only.** Its 256-block cells cannot
+  draw a hogback 40 blocks wide; the grid gives the valley-and-ridge
+  pattern at kilometres, the layer gives the beds' edges at blocks. Both
+  are used.
+- **A neighbourhood mean of resistance per column** (relief from the
+  difference). Needs dozens of columns' strata per column; the stripping
+  rule needs only the column's own.
