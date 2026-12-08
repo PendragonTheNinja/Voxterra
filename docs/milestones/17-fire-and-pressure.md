@@ -139,7 +139,8 @@ or around any of this (milestone 20), or rock resistance in erosion
    travertine, sinter, sulphur. One generator version.
    **Built 2026-12-08 (`GENERATOR_VERSION` 31)** — see *Task 4 as
    built*.
-5. **Every world, the gallery, the retrospective draft.**
+5. **Every world, the gallery, the retrospective draft.** **Built
+   2026-12-08** — see *Task 5 and the retrospective*.
 
 ## Task 1 as built (2026-12-08)
 
@@ -395,6 +396,112 @@ or around any of this (milestone 20), or rock resistance in erosion
 - **Not done:** a spring is too small for the LOD, which never draws
   where full resolution does. Springs fed by groundwater (at an
   aquifer's contact, a karst resurgence) are milestone 19's.
+
+## Task 5 and the retrospective (draft, 2026-12-08)
+
+**Not closed.** Every task is built and every automated criterion holds;
+the bench that counts (criterion 9's, on the owner's machine) and the
+owner's walk (criterion 10) are his. This section becomes the
+retrospective when he has walked version 31.
+
+### Task 5, built
+
+- **Every world:** `every_biome_in_every_world` and
+  `every_landform_in_every_world` pass on version 31 (850 s,
+  release). Volcanoes raise the land (task 3), so M14's water and M15's
+  landforms are re-checked by them and by every M14 test.
+- **Near and far:** `volcanoes_and_springs_in_the_lod_as_near` (new):
+  at stride 1 the LOD's heights, tops and spring water are full
+  resolution's over one volcano of each kind and a spring; at strides 8
+  and 32 each volcano still reaches half its height above its foot.
+- **The game runs:** 60 s in the cloud container on version 31 settles (`gen`,
+  `dirty`, `relight` 0; 1 420 chunks loaded) with no panics, and the
+  readout names the province and the rock underfoot.
+- **Cost:** chunk generation (a surface chunk and the two below it, over
+  300 fresh chunk columns, release, the same probe in both builds) is
+  768 µs a chunk at version 27 against 906 at version 31, best of seven
+  (medians 822 and 985): **about 18% slower, over the ~10% budget**.
+  The bodies M17 adds are not the cause: with volcanoes, plutons and
+  dikes all switched off (`geology::Params`) the column function is
+  0.78 µs against 0.84 with them. The rest of its rise from M16's ~0.5
+  µs is the column's base, chiefly task 1's grade field and protoliths;
+  a column's strata are built once per chunk column, which is where the
+  ~140 µs a chunk goes. World creation (the generator and its drainage
+  network) 9.7 s against 10.4 s, best of seven, the network now seeing
+  volcanoes. `ground()` 0.90 µs a column against M16's ~0.81.
+
+### Criteria
+
+1. **ADR first:** ADR-0029, written before task 1 and amended with each
+   task's *As built*; every tunable a field of `geology::Params`
+   (`grade_depth`, `pluton_density`, `dike_density`,
+   `volcano_density`), not yet saved with the world (ADR-0028 §7).
+   **Met, pending acceptance.**
+2. **Instruments:** `geology_map` writes the grade map; `cross_section`
+   and `bedrock_window` show plutons, aureoles, dikes, sills, volcanoes'
+   piles and conduits, springs' crusts and pools; `volcano_map` (new);
+   the readout names the rock's age and "intruded", and a volcano's
+   kind. **Met.**
+3. **Metamorphism obeys the checklist:** `metamorphism_has_a_geography`
+   and the protolith, pressure-belt and age tests of task 1. **Met.**
+4. **Intrusions obey the checklist:** `intrusions_cut_what_is_older`,
+   aureoles in older rock only, rock by setting, dikes 1–6 wide. **Met.**
+5. **Volcanoes where Earth puts them:** `volcanoes_where_earth_puts_them`,
+   `every_arc_has_volcanoes` (98% of arc columns within 8 km),
+   `volcanoes_stand_on_their_pile`, `crater_lakes_hold_their_water`.
+   **Met.**
+6. **Hot springs:** `vents_only_where_the_crust_is_hot` (on a volcano or
+   a continental rift; travertine exactly where carbonate lies within 160
+   blocks below, sinter elsewhere), `hot_springs_hold_their_water`.
+   **Met.**
+7. **Near and far agree:** `volcanoes_and_springs_in_the_lod_as_near`;
+   the LOD samples the same `ground()` and the same beds. **Met.** A
+   spring is too small to show beyond full resolution.
+8. **The earlier milestones hold:** every biome, every landform, every
+   M14 test; the M16 suite updated only where M17 changed it on purpose
+   (the basement's granites, cover over a pluton). **Met.**
+9. **Sound and fast:** deterministic and per-chunk independent (the
+   standing tests); `GENERATOR_VERSION` 28 → 31, one a task, each
+   pinned; `powf` gone from the geology (two `log10` calls in M14's
+   drainage remain, below). World creation +7%. Chunk generation **+18% in the container,
+   over budget** (Task 5, *Cost*): the place to win it back is the
+   column function's base, not the new bodies. **Not met here; the owner's bench
+   decides whether it must be won back before M18.**
+10. **The owner's walk:** to come.
+
+### For the walk
+
+Default world (seed `0x7e22ac0de`); the readout names the rock, its age
+and a volcano's kind. Fly at spectator speed between them; walk each.
+
+- **A stratovolcano to its crater:** (26 587, 8 719), a continental arc's,
+  with its batholith's plutons round it.
+- **A caldera lake** with a lava dome under it: (43 560, 42 190).
+- **An island arc's volcano** rising from the sea: (57, 37 904).
+- **An ocean island's shield:** (104 194, 73 177).
+- **Fumaroles' sulphur** round two craters: (75 180, 191 300).
+- **Travertine terraces** on a rift: (29 417, 88 367); **sinter** on a
+  volcano's flank: (122 402, 38 858).
+- **Across an orogen** from foreland to axis, slate to gneiss, and a
+  pluton's contact: the sites in *Task 1 as built* and *Task 2 as built*.
+
+### What it carries forward
+
+- **Rock does not yet shape the land.** A granite pluton or a dike
+  stands no higher than the shale round it: milestone 18's.
+- **Volcanoes are dormant**: no lava, no eruptions (non-goal).
+- **The drainage network's `log10`.** Task 3 replaced the geology's
+  `powf` with `u·√u`, because a platform's `powf` may differ in its last
+  bit and the terrain must be identical on every machine. M14's drainage
+  calls `log10` twice, the same kind of risk. Nothing has shown a
+  mismatch yet; the owner's native gauntlet runs
+  `terrain_fingerprint_is_pinned`, and a failure there would point here
+  first.
+- **Chunk generation is 18% slower than M16's** in the container (see
+  *Task 5*): the column function's base is the place to look.
+- **Ore hosts are in place** for milestone 20: arc plutons (porphyry
+  copper), carbonate contacts (skarn), granite pegmatites (tin),
+  epithermal ground round young volcanoes and springs.
 
 ## Non-goals
 

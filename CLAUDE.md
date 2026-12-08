@@ -325,37 +325,39 @@ belongs in the milestone's retrospective.*
 - **Phase 1, the world** (see *Two phases*). Done: terrain to walking
   scale (M10), the horizon (M11), climate and biomes (M13), rivers and
   lakes (M14), landforms by climate (M15), and the tectonic framework and
-  bedrock (M16, built). Ahead: the rest of geology, then block shapes and
+  bedrock (M16, built), and metamorphism, intrusions, volcanoes and hot
+  springs (M17, built). Ahead: the rest of geology (M18 rock and
+  landscape, M19 caves and groundwater, M20 ores), then block shapes and
   slopes, vegetation, and world-creation settings. The order is in
   `docs/vision.md` §9. Phase 2, the game, starts after that.
-- **Active milestone:** 16 — Tectonics & Bedrock
-  (`docs/milestones/16-tectonics-and-bedrock.md`; design `docs/geology.md`).
-  **Every task is built** (2026-12-08, `GENERATOR_VERSION` 27): the plate
-  framework and terrain placed by it (tasks 1–2b); translucent ice (2c,
-  ADR-0027); provinces, ages and strata (3, ADR-0028); every block that
-  was stone is its column's bed (4); soil on the bed, bands only on
-  clastic beds, granite inselbergs, till and loess, the LOD's cliffs
-  banded by their beds (5); every biome and landform in every world (6).
-  The retrospective is drafted at the end of the spec.
+- **Active milestone:** 17 — Fire and Pressure
+  (`docs/milestones/17-fire-and-pressure.md`; ADR-0029). **Every task is
+  built** (2026-12-08, `GENERATOR_VERSION` 31): metamorphism by grade
+  and protolith (1, v28); plutons, aureoles, pegmatite, dikes and sills
+  (2, v29); volcanoes with their piles and crater lakes (3, v30); hot
+  springs and fumaroles (4, v31); every world, the LOD test, the
+  retrospective draft (5). M16 (version 27) is built and unwalked too.
 - **Waiting on the owner, in order:**
   1. Merge the session branch to `main`. `origin/main` is at `eaf76d4`
      (version 18, mid-M15); the branch `ccr-4e0fb60e-vyha9f` holds the
-     rest of M15 and all of M16.
-  2. The walk and `--bench` of version 27; the spec's draft retrospective
-     lists what to look at.
-  3. Accept or amend ADRs 0025 (the tectonic framework; it asks him about
-     narrow shelves and smaller landmasses), 0027 (translucent ice) and
-     0028 (geology), and close M16.
-  4. Tag the releases still missing: `v0.12.0-m12`, `v0.15.0-m15`, then
-     `v0.16.0-m16` (`docs/releases.md`).
-  
-  Then milestone 17, *Fire and Pressure* (intrusions, metamorphism,
-  volcanoes; `docs/geology.md` §15). Its spec comes first.
+     rest of M15, all of M16 and all of M17.
+  2. The walk and `--bench` of version 31 (M16's and M17's places to
+     look are in their specs' draft retrospectives). Chunk generation is
+     ~18% slower than M16's in the container, over M17's ~10% budget
+     (its *Task 5*); the bench decides whether it is won back first.
+  3. Accept or amend ADRs 0025, 0027, 0028 and 0029, and close M16 and
+     M17.
+  4. Tag the releases still missing: `v0.12.0-m12`, `v0.15.0-m15`,
+     `v0.16.0-m16`, `v0.17.0-m17` (`docs/releases.md`).
+
+  Meanwhile, at the owner's word (2026-12-08: "all of the geology
+  milestones"), milestone 18 next: its spec and ADR first.
 - **Open decision records:** ADR-0022 (relight and mesh off the frame) is
   proposed and its gate is met: the passes hold the frame thread ~320 ms
   of every sprinting second, and the 1% low is 72–77 fps against a median
   near 800. It is worth building but not urgent, and *when* is the
-  owner's call. ADRs 0025, 0027 and 0028 are proposed, for M16's close.
+  owner's call. ADRs 0025, 0027 and 0028 are proposed, for M16's close, and 0029 for
+  M17's.
   ADR-0023 is superseded by ADR-0026. Every other ADR is accepted.
 - **Engineering backlog:** `docs/plans/engineering-backlog.md`, from the
   2026-11-09 code audit (`docs/notes/code-audit-2026-11.md`). Its
@@ -368,10 +370,10 @@ belongs in the milestone's retrospective.*
   phase 2.
 - **Starting a new session:** clone fresh, confirm `git log` (and any
   unmerged session branch) holds the commits this section names, and run
-  the tests. Expect vox-core 311, vox-mesh 76, vox-worldgen 147,
+  the tests. Expect vox-core 311, vox-mesh 76, vox-worldgen 162,
   vox-render 21 and vox-app 20 passing. The ignored
   `every_biome_in_every_world` and `every_landform_in_every_world` run in
-  release, about 12 minutes together. Then start the first unchecked item.
+  release, about 14 minutes together. Then start the first unchecked item.
 - **Instruments (from M11):** the P key logs a `VIEW` line (exact position,
   angles, window, settings) and a `hole_census` — the frame re-rendered six
   ways on the player's GPU with pinholes counted per variant. In the cloud
