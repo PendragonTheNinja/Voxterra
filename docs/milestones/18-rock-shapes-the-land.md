@@ -119,7 +119,8 @@ the checklist will test *Landscape reflects rock*; today nothing can.
    One generator version. **Built 2026-12-08 (version 32).**
 2. **Stripping to resistant beds**: the layer, its depth by relief and
    climate, its readout names (cuesta, hogback, bench); dykes and plutons
-   standing proud. One generator version.
+   standing proud. One generator version. **Built 2026-12-08 (version
+   33).**
 3. **M15's landforms on their rock**: mesa and bench treads at resistant
    beds' tops; inselbergs and tors on granite and gneiss. One generator
    version.
@@ -181,4 +182,57 @@ the checklist will test *Landscape reflects rock*; today nothing can.
   dry lines).
 - World creation (drainage, release, container): 9.0 s → 9.6 s, +6%
   against criterion 9's 20%.
+
+## Task 2 as built (2026-12-08, `GENERATOR_VERSION` 33)
+
+- `Generator::stripped`: a column's base ground worn down to the top of
+  the highest resistant bed within `STRIP_MAX` (40) blocks, or by the full
+  depth where there is none; the depth is faded by a smoothstep of relief
+  (0.08–0.3, the dissected hills' range) and of height over the first 80
+  blocks above the sea, so it never reaches the sea. Applied in
+  `landformed`, under moraines and drumlins, before the network; not on a
+  mesa, an inselberg or tor, or a volcano (their heights are their own
+  layers', task 3).
+- Each column's strata are built once: `ground()` keeps them in a cell the
+  chunk column (`ColumnGround::seeded`) and the LOD's lowest probe reuse.
+- On the default world 58% of land is lowered, by 23 blocks on average;
+  the readout names cuestas on 5.3% of land, structural benches on 2.7%,
+  hogbacks on 1.3% (`bared_bed`: a resistant bed at the ground with softer
+  rock over it in the stack, by the dip of the structural datum: under
+  0.05 a bench, under 0.47 a cuesta, else a hogback).
+- Tests: `hard_rock_stands_above_soft` (pairs 32 blocks apart with hard
+  rock on one side and soft on the other, on uplands, three worlds: hard
+  stands 16–18 blocks higher; −0.7 without the layer) and
+  `stripping_stops_on_resistant_beds` (never raises, never deeper than its
+  depth, stops only on a resistant bed's top).
+- Instrument: `strip_map`, the rock-relief map (criterion 2), whole world
+  or `WIN=x,z,size`.
+- Earlier tests changed (criterion 8):
+  - `the_same_bed_on_both_walls_of_a_valley` (M16): a bed is its protolith
+    and age, not its rock (grade changes across a gap, M17); valleys with a
+    contact between their walls (other beds at the datum, a pluton's edge)
+    are left out; 90% (was 97%), 277 of 302 now. Rivers now find soft beds
+    and contacts (strike valleys), whose walls differ by nature; the rest
+    are fold-thrust belts' thrusts and steep folds.
+  - `mesas_stand_only_on_flash_flood_uplands` (M15): ground off the mesa
+    layer is at least the stripped base, not the base.
+  - `rivers_build_no_walls` (M14): a column is raised only if it stands
+    16 above the ground before stripping as well. A river along a scarp's
+    top holds a strip of soft rock unstripped beside it (moving the
+    scarp's face off the bank), which builds nothing. The bar is 1 in 1 000
+    (was 1 in 2 000): 618 such columns at version 33 against 333 at 32.
+    They are hanging tributaries, whose network level stands over a gorge
+    wall the rock now makes steeper, with the bank raised to hold the pool
+    at the lip. M14's shaping of confluences, met more often. **A place to
+    look on the walk**, and a candidate for a fix of its own.
+- Cost, in the container, release, version 32 → 33 measured side by side:
+  chunk generation 947 → 913 µs (unchanged within noise: the strata are
+  shared); `ground()` 0.89 → 1.20 µs a column (+35%, what the LOD's
+  sampling pays); world creation 11.0 → 13.3 s (+21%; +~28% against M17's,
+  over criterion 9's 20%). The added time is the network's seating of
+  rivers, which asks 19 million distinct columns for their ground, each
+  now with its strata. A faster column function (`Geology::units`, also
+  behind M17's chunk-generation overage) is the lasting fix; the owner's
+  bench decides whether it comes first. The drainage cache keeps every
+  later load at ~50 ms.
 

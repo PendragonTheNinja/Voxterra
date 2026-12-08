@@ -176,3 +176,14 @@ rocks rather than adding to it. The table's scale is a constant, not yet
 a `geology::Params` field; it becomes one with the other tunables when
 world options are built (ADR-0028 §7).
 
+## As built: task 2 (2026-12-08)
+
+As §3 says, with these specifics: the relief fade is 0.08–0.3; the
+layer does not act under a mesa, an inselberg or tor, or a volcano
+(task 3 puts those on their rock); and it acts under moraines and drumlins,
+which lie on the stripped ground. The readout's names come from the
+structural datum's slope (bench under 0.05, cuesta under 0.47, hogback
+above) on a resistant bed with softer rock above it in the stack. The
+layer's cost lands on world creation (+21%, the network's seating), not on
+chunk generation, where the strata are shared.
+
