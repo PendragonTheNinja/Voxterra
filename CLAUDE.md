@@ -370,7 +370,7 @@ belongs in the milestone's retrospective.*
   phase 2.
 - **Starting a new session:** clone fresh, confirm `git log` (and any
   unmerged session branch) holds the commits this section names, and run
-  the tests. Expect vox-core 311, vox-mesh 76, vox-worldgen 166,
+  the tests. Expect vox-core 311, vox-mesh 76, vox-worldgen 168,
   vox-render 21 and vox-app 20 passing. The ignored
   `every_biome_in_every_world` and `every_landform_in_every_world` run in
   release, about 14 minutes together. Then start the first unchecked item.

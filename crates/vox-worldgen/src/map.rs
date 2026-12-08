@@ -1717,6 +1717,97 @@ mod geology_map {
         println!("{} ({nx}×{nz} drainage cells)", path.display());
     }
 
+    /// The rock-relief map (M18 task 2, criterion 2): where the stripping
+    /// layer lowered the ground and by how much, over `WIN=x,z,size` (the
+    /// whole world by default), `WIN_PX` pixels a side. Grey where it left
+    /// the ground, through orange to red at 40 blocks lowered; the bared
+    /// beds the readout names in green (cuestas), teal (structural benches)
+    /// and purple (hogbacks); sea dark. Lit from the north-west.
+    #[test]
+    #[ignore]
+    fn strip_map() {
+        let (g, _, dir) = map_world();
+        let _ = (g.climate(), g.process_map());
+        let px: usize = std::env::var("WIN_PX")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1000);
+        let (cx, cz, size) = match std::env::var("WIN") {
+            Ok(s) => {
+                let v: Vec<i64> = s.split(',').map(|v| v.trim().parse().unwrap()).collect();
+                (v[0], v[1], v[2])
+            }
+            Err(_) => {
+                let w = g.shape().size_x();
+                (w / 2, g.shape().size_z() / 2, w)
+            }
+        };
+        let per = size as f64 / px as f64;
+        let at = |k: usize| {
+            let x = cx - size / 2 + ((k % px) as f64 * per) as i64;
+            let z = cz - size / 2 + ((k / px) as f64 * per) as i64;
+            (x, z)
+        };
+        let cells: Vec<(i64, i64, Option<&'static str>)> = (0..px * px)
+            .map(|k| {
+                let (x, z) = at(k);
+                let base = g.elevation().surface(x, z);
+                let (_, f, part) = g.landformed(x, z);
+                let named = part
+                    .is_none()
+                    .then(|| g.bared_bed(x, z, f.height))
+                    .flatten();
+                let _ = base;
+                (f.height, g.strip_cut(x, z), named)
+            })
+            .collect();
+        let mut img = vec![0u8; px * px * 3];
+        let (mut land, mut lowered_sum, mut lowered_n) = (0u64, 0i64, 0u64);
+        let mut names: BTreeMap<&'static str, u32> = BTreeMap::new();
+        for k in 0..px * px {
+            let (h, lowered, named) = cells[k];
+            let (i, j) = (k % px, k / px);
+            let up = cells[j.saturating_sub(1) * px + i.saturating_sub(1)].0;
+            let shade = (1.0 + (up - h) as f64 / per * 0.8).clamp(0.55, 1.3);
+            let c: [u8; 3] = if h <= SEA_LEVEL_BLOCKS {
+                [35, 45, 65]
+            } else {
+                land += 1;
+                if lowered > 0 {
+                    lowered_sum += lowered;
+                    lowered_n += 1;
+                }
+                if let Some(n) = named {
+                    *names.entry(n).or_default() += 1;
+                }
+                let t = (lowered as f64 / 40.0).min(1.0);
+                let mix = |a: f64, b: f64| a + (b - a) * t;
+                let c = match named {
+                    Some("cuesta") => [60.0, 150.0, 70.0],
+                    Some("structural bench") => [50.0, 160.0, 160.0],
+                    Some(_) => [140.0, 80.0, 170.0],
+                    None => [mix(170.0, 215.0), mix(170.0, 70.0), mix(170.0, 30.0)],
+                };
+                c.map(|v| (v * shade).min(255.0) as u8)
+            };
+            img[k * 3..k * 3 + 3].copy_from_slice(&c);
+        }
+        let path = dir.join(format!("strip-{:x}-{cx}-{cz}-{size}.png", g.seed()));
+        write_png(&path, px as u32, px as u32, &img).unwrap();
+        println!("{} ({cx}, {cz}), {size} blocks a side", path.display());
+        println!(
+            "  lowered {:.1}% of land, by {:.1} blocks on average",
+            100.0 * lowered_n as f64 / land.max(1) as f64,
+            lowered_sum as f64 / lowered_n.max(1) as f64
+        );
+        for (name, n) in names {
+            println!(
+                "  {name:<18} {:5.1}% of land",
+                100.0 * f64::from(n) / land as f64
+            );
+        }
+    }
+
     #[test]
     #[ignore]
     fn geology_map() {

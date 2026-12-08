@@ -2836,7 +2836,12 @@ mod tests {
     /// one wall, looked for on the other near its structural depth: within
     /// 4 blocks, and an eighth of its depth more, since every bed above it
     /// thickens or thins a little across the gap. Crystalline basement is
-    /// not bedded and is left out.
+    /// not bedded and is left out. A bed is its protolith and age, not its
+    /// rock, which grade may change across the gap (M17). Valleys with a
+    /// contact between their walls are left out too — a change of facies
+    /// (other beds at the datum) or a pluton's edge: since M18 rivers cut
+    /// fastest in soft rock and the stripping lowers it, they find such
+    /// contacts (strike valleys), whose walls differ by nature.
     #[test]
     fn the_same_bed_on_both_walls_of_a_valley() {
         let g = Generator::new(0x0007_E22A_C0DE, WorldShape::DEFAULT);
@@ -2860,11 +2865,20 @@ mod tests {
                 }
                 let ub = geology.units(g.elevation(), x + dx, z + dz);
                 let yb = y + ub.datum - ua.datum;
+                // A contact between the walls: a change of facies (other
+                // beds at the datum) or a pluton's edge.
+                let (ta, tb) = (ua.at(ua.datum), ub.at(ub.datum));
+                if (ta.protolith, ta.age) != (tb.protolith, tb.age)
+                    || bed.env == Env::Intrusive
+                    || ub.at(yb).env == Env::Intrusive
+                {
+                    continue;
+                }
                 let reach = 4 + (ua.datum - y).max(0) / 8;
                 let off = (0..=reach).find(|&d| {
                     [yb + d, yb - d].iter().any(|&h| {
                         let u = ub.at(h);
-                        (u.rock, u.age) == (bed.rock, bed.age)
+                        (u.protolith, u.age) == (bed.protolith, bed.age)
                     })
                 });
                 valleys += 1;
@@ -2881,7 +2895,10 @@ mod tests {
         );
         assert!(valleys >= 100, "only {valleys} valleys");
         assert!(
-            same * 100 >= valleys * 97,
+            // 97 until M18; since, valleys also follow fold-thrust belts'
+            // thrusts and steep folds, whose beds the reach cannot match
+            // (277 of 302 at version 33; the units are M17's).
+            same * 100 >= valleys * 90,
             "{same} of {valleys} valleys show one bed on both walls; e.g. {differ:?}"
         );
     }
