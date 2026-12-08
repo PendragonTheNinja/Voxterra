@@ -338,9 +338,8 @@ belongs in the milestone's retrospective.*
   springs and fumaroles (4, v31); every world, the LOD test, the
   retrospective draft (5). M16 (version 27) is built and unwalked too.
 - **Waiting on the owner, in order:**
-  1. Merge the session branch to `main`. `origin/main` is at `eaf76d4`
-     (version 18, mid-M15); the branch `ccr-4e0fb60e-vyha9f` holds the
-     rest of M15, all of M16 and all of M17.
+  1. ~~Merge the session branch to `main`~~ — done 2026-12-08 at the
+     owner's word: `main` holds M15–M17 and M18 task 1 (version 32).
   2. The walk and `--bench` of version 31 (M16's and M17's places to
      look are in their specs' draft retrospectives). Chunk generation is
      ~18% slower than M16's in the container, over M17's ~10% budget
