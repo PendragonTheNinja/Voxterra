@@ -1650,6 +1650,55 @@ mod tests {
         }
     }
 
+    /// Under sea ice the water is dim, not black (ADR-0027): daylight enters
+    /// the ice dimmed by its filter and falls a level a block below — in
+    /// the game's own pipeline, with the ice's chunk and the water's
+    /// arriving in either order. Until 2026-12 ice was opaque and the water
+    /// under it dark. The heightmap stops at the ice (it dims the sky), so
+    /// what lights the water is the flood down from the ice's own chunk:
+    /// bottom-up delivery lights the water before the ice exists above it.
+    #[test]
+    fn water_under_sea_ice_is_dim_whatever_arrives_first() {
+        let g = generator();
+        let sea = vox_core::SEA_LEVEL_BLOCKS;
+        let ice = vox_core::registry::ICE;
+        let filter = vox_core::registry::ICE_FILTER;
+        let (x, z) = vox_core::find_spawn(shape(), 0, 0, 256, 64, |x, z| {
+            (-3..=3).all(|i| {
+                (-3..=3).all(|j| {
+                    let (x, z) = (x + i * 32, z + j * 32);
+                    g.surface_height(x, z) < sea - 20 && g.block_at(x, sea, z) == ice
+                })
+            })
+        })
+        .expect("the test world has polar sea");
+        let camera = WorldPos::new(x, sea + 8, z).chunk();
+        for (name, delivery) in [
+            ("top-down", Delivery::TopDown),
+            ("bottom-up", Delivery::BottomUp),
+        ] {
+            let mut rig = Rig::new(&format!("sea-ice-{name}"));
+            rig.settle(camera, delivery);
+            rig.assert_consistent(camera);
+            let mut checked = 0;
+            for i in -2..=2i64 {
+                for j in -2..=2i64 {
+                    let (wx, wz) = (x + i * 11, z + j * 13);
+                    if g.block_at(wx, sea, wz) != ice || g.surface_height(wx, wz) > sea - 14 {
+                        continue;
+                    }
+                    let sky = |y: i64| rig.sky_at(WorldPos::new(wx, y, wz));
+                    assert_eq!(sky(sea + 1), 15, "{name}: above the ice at ({wx}, {wz})");
+                    assert_eq!(sky(sea), 15 - filter, "{name}: in the ice");
+                    assert_eq!(sky(sea - 1), 15 - filter - 1, "{name}: under the ice");
+                    assert_eq!(sky(sea - 13), 0, "{name}: deep under the ice");
+                    checked += 1;
+                }
+            }
+            assert!(checked > 10, "only {checked} iced columns checked");
+        }
+    }
+
     /// A shaft far underground, reached by the camera and open at the top of
     /// what is loaded around it: the rock that really roofs it is hundreds
     /// of blocks up, in chunks that are not resident, and the only thing

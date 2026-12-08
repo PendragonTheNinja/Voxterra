@@ -1458,7 +1458,7 @@ impl App {
                 let merge = self.lod_merge;
                 let layers = Arc::clone(&layers);
                 self.background.spawn(move || {
-                    let (mut heights, tops, mut water) =
+                    let (mut heights, tops, mut water, frozen) =
                         generator.lod_surface(origin.x, origin.z, stride, sampling);
                     // Fold in player edits. The seed always reads higher than
                     // dug ground, so without this the coarse surface floats
@@ -1475,6 +1475,7 @@ impl App {
                             heights: &heights,
                             tops: &tops,
                             water: &water,
+                            frozen: &frozen,
                         },
                         stride as i32,
                         origin_y,
@@ -2362,12 +2363,14 @@ mod specks_scratch {
                 } else {
                     LodSampling::Sparse
                 };
-                let (heights, tops, water) = generator.lod_surface(bx, bz, stride, sampling);
+                let (heights, tops, water, frozen) =
+                    generator.lod_surface(bx, bz, stride, sampling);
                 let mesh = vox_mesh::mesh_lod_cells(
                     vox_mesh::LodCells {
                         heights: &heights,
                         tops: &tops,
                         water: &water,
+                        frozen: &frozen,
                     },
                     stride as i32,
                     by as i32,
@@ -2446,17 +2449,34 @@ mod specks_scratch {
                     let (cx, cz) = (cam_chunk.x + dx, cam_chunk.z + dz);
                     // The game's span (ground and standing water, M14).
                     let (lo, hi) = generator.surface_span_chunks(cx, cz);
-                    for cy in lo - 3..=hi + 3 {
+                    // SPECK_LIT=1: daylight down each column by the flood's
+                    // own rules — 15 through clear cells, a filter's toll
+                    // into ice and a level a block below it (ADR-0027),
+                    // nothing past an opaque block — but no sideways spread,
+                    // so no light under overhangs. Enough to judge colour
+                    // across the full-res/LOD edge (M13) and under sea ice.
+                    // Unlit by default. Top-down, carrying each column.
+                    let n = vox_core::CHUNK_SIZE;
+                    let mut carry = vec![15u8; n * n];
+                    for cy in (lo - 3..=hi + 3).rev() {
                         let pos = ChunkPos::new(cx, cy, cz);
                         let mut chunk = generator.generate_chunk(pos);
-                        // SPECK_LIT=1: full daylight in every non-opaque cell —
-                        // crude next to real propagation (no shade under
-                        // overhangs), but enough to judge colour across the
-                        // full-res/LOD edge (M13). Unlit by default.
                         if std::env::var("SPECK_LIT").is_ok() {
-                            for p in LocalPos::iter() {
-                                if !registry.is_opaque(chunk.get(p)) {
-                                    chunk.set_sky_light(p, 15);
+                            for y in (0..n as u8).rev() {
+                                for z in 0..n as u8 {
+                                    for x in 0..n as u8 {
+                                        let p = LocalPos::new(x, y, z);
+                                        let b = chunk.get(p);
+                                        let c = &mut carry[x as usize + z as usize * n];
+                                        *c = if registry.is_opaque(b) {
+                                            0
+                                        } else if *c == 15 {
+                                            15 - registry.filter(b)
+                                        } else {
+                                            c.saturating_sub(1 + registry.filter(b))
+                                        };
+                                        chunk.set_sky_light(p, *c);
+                                    }
                                 }
                             }
                         }
@@ -2642,7 +2662,7 @@ mod lod_watertight {
                 for dx in -1..=1i64 {
                     let ox = (cx.div_euclid(span) + dx) * span;
                     let oz = (cz.div_euclid(span) + dz) * span;
-                    let (heights, tops, mut water) =
+                    let (heights, tops, mut water, frozen) =
                         g.lod_surface(ox, oz, stride, vox_worldgen::LodSampling::Sparse);
                     for (w, sea) in water.iter_mut().zip(vox_mesh::lod_sea(&heights)) {
                         if *w == vox_mesh::LOD_DRY {
@@ -2655,6 +2675,7 @@ mod lod_watertight {
                             heights: &heights,
                             tops: &tops,
                             water: &water,
+                            frozen: &frozen,
                         },
                         stride as i32,
                         origin_y,

@@ -58,6 +58,11 @@ pub trait LightVolume {
     fn accepts_spread(&self, _x: usize, _y: usize, _z: usize) -> bool {
         true
     }
+    /// What the cell takes from light spreading into it, beyond the usual
+    /// step (ADR-0027): 0 for clear cells, more for ice. Default: clear.
+    fn filter(&self, _x: usize, _y: usize, _z: usize) -> u8 {
+        0
+    }
 }
 
 /// Flood-fill block light through `vol` from scratch: clears non-emitter
@@ -104,10 +109,11 @@ pub fn propagate_block_light(vol: &mut impl LightVolume) -> usize {
             if vol.is_solid(nx, ny, nz) || !vol.accepts_spread(nx, ny, nz) {
                 continue;
             }
-            if vol.get_light(nx, ny, nz) < spread {
-                vol.set_light(nx, ny, nz, spread);
-                if spread > 1 {
-                    queue.push((nx, ny, nz, spread));
+            let into = spread.saturating_sub(vol.filter(nx, ny, nz));
+            if vol.get_light(nx, ny, nz) < into {
+                vol.set_light(nx, ny, nz, into);
+                if into > 1 {
+                    queue.push((nx, ny, nz, into));
                 }
             }
         }
@@ -233,8 +239,9 @@ fn bfs_spread(vol: &mut impl LightVolume, queue: &mut Vec<(usize, usize, usize)>
             if vol.is_solid(nx, ny, nz) || !vol.accepts_spread(nx, ny, nz) {
                 continue;
             }
-            if vol.get_light(nx, ny, nz) < spread {
-                vol.set_light(nx, ny, nz, spread);
+            let into = spread.saturating_sub(vol.filter(nx, ny, nz));
+            if into > 0 && vol.get_light(nx, ny, nz) < into {
+                vol.set_light(nx, ny, nz, into);
                 queue.push((nx, ny, nz));
             }
         }
@@ -395,8 +402,8 @@ pub fn column_index(x: usize, z: usize) -> usize {
 }
 
 /// For each `(x, z)` column in the chunk, the local Y (0..=31) of the highest
-/// sky-occluding (opaque) block, or `None` if the column is entirely
-/// non-opaque within this chunk. Used both for the heightmap and to know
+/// sky-dimming block (opaque, or a filter such as ice — ADR-0027), or `None`
+/// if the column is entirely clear within this chunk. Used both for the heightmap and to know
 /// where skylight stops descending inside the chunk.
 pub fn chunk_column_heights(chunk: &Chunk, registry: &BlockRegistry) -> Vec<Option<u8>> {
     let n = CHUNK_SIZE;
@@ -405,8 +412,8 @@ pub fn chunk_column_heights(chunk: &Chunk, registry: &BlockRegistry) -> Vec<Opti
     // trivial — skip the up-to-32k-cell scan, which otherwise runs for every
     // newly loaded chunk inside the frame (a hidden streaming-burst cost).
     if chunk.is_uniform() {
-        // Where light stops, so OPAQUE (ADR-0011).
-        let top = if registry.is_opaque(chunk.get(LocalPos::new(0, 0, 0))) {
+        // Where full daylight stops: opaque or a filter (ADR-0011, 0027).
+        let top = if registry.dims_sky(chunk.get(LocalPos::new(0, 0, 0))) {
             Some((n - 1) as u8) // all-solid: every column tops at the chunk top
         } else {
             None // all-air: no solid anywhere
@@ -420,7 +427,7 @@ pub fn chunk_column_heights(chunk: &Chunk, registry: &BlockRegistry) -> Vec<Opti
             // Scan from the top down; first solid is the column's height.
             for y in (0..n).rev() {
                 let pos = LocalPos::new(x as u8, y as u8, z as u8);
-                if registry.is_opaque(chunk.get(pos)) {
+                if registry.dims_sky(chunk.get(pos)) {
                     top = Some(y as u8);
                     break;
                 }
@@ -475,7 +482,7 @@ pub fn chunk_light_plane(chunk: &Chunk, face: usize) -> Vec<u8> {
 struct PaddedChunk {
     emission: Vec<u8>, // 34³, border = neighbor light, center = block emission
     light: Vec<u8>,    // 34³ scratch
-    solid: Vec<bool>,  // 34³ precomputed solidity (border shell = false)
+    cost: Vec<u8>,     // 34³ precomputed light cost (`padded_cost`; shell clear)
 }
 
 const PAD: usize = CHUNK_SIZE + 2;
@@ -489,7 +496,7 @@ impl PaddedChunk {
         chunk: &Chunk,
         registry: &BlockRegistry,
         borders: &NeighborLight,
-        solid: Vec<bool>,
+        cost: Vec<u8>,
     ) -> Self {
         let n = CHUNK_SIZE;
         let mut emission = vec![0u8; PAD * PAD * PAD];
@@ -532,7 +539,7 @@ impl PaddedChunk {
         Self {
             emission,
             light: vec![0u8; PAD * PAD * PAD],
-            solid,
+            cost,
         }
     }
 
@@ -556,7 +563,10 @@ impl LightVolume for PaddedChunk {
     fn is_solid(&self, x: usize, y: usize, z: usize) -> bool {
         // Precomputed at build time (border shell false); no palette decode
         // in the BFS inner loop.
-        self.solid[Self::idx(x, y, z)]
+        self.cost[Self::idx(x, y, z)] == OPAQUE
+    }
+    fn filter(&self, x: usize, y: usize, z: usize) -> u8 {
+        self.cost[Self::idx(x, y, z)]
     }
     fn emission(&self, x: usize, y: usize, z: usize) -> u8 {
         self.emission[Self::idx(x, y, z)]
@@ -686,7 +696,11 @@ pub fn compute_chunk_light_2ch(
         // the ground, beside lit air), and the side-plane test below sent it
         // all to the full flood: ~70% of relight time (M11 task 0).
         let solid = registry.is_opaque(b); // light-blocking (ADR-0011)
-        let open_above = top_sky.iter().all(|&v| v == MAX_LIGHT);
+        // A chunk of a filter block (ice, ADR-0027) dims what enters it: the
+        // all-clear answer is wrong for it, and so is carrying `top_sky`
+        // down each column. Only a dark one is settled here.
+        let filter = registry.filter(b) > 0;
+        let open_above = !filter && top_sky.iter().all(|&v| v == MAX_LIGHT);
         // Otherwise it is only safe to skip the block-light BFS when no block
         // light can flood in from a neighbor (e.g. an adjacent lamp lighting
         // this air). If any block border carries light, fall through to the
@@ -704,19 +718,20 @@ pub fn compute_chunk_light_2ch(
         let sky_settled = !do_sky
             || solid
             || open_above
-            || sky_borders.iter().enumerate().all(|(face, plane)| {
-                // -Y (face 3) never brings sky up; ignore it.
-                face == 3
-                    || plane.as_ref().is_none_or(|p| {
-                        p.iter().enumerate().all(|(i, &v)| {
-                            // Compare against this column's top_sky where the
-                            // plane indexes a column; for face planes that index
-                            // (u,v) not aligned to (x,z), be conservative and
-                            // require v == 0 (no inflow at all).
-                            v == 0 || (matches!(face, 2) && v <= top_sky[i])
+            || (!filter || top_sky.iter().all(|&v| v == 0))
+                && sky_borders.iter().enumerate().all(|(face, plane)| {
+                    // -Y (face 3) never brings sky up; ignore it.
+                    face == 3
+                        || plane.as_ref().is_none_or(|p| {
+                            p.iter().enumerate().all(|(i, &v)| {
+                                // Compare against this column's top_sky where the
+                                // plane indexes a column; for face planes that index
+                                // (u,v) not aligned to (x,z), be conservative and
+                                // require v == 0 (no inflow at all).
+                                v == 0 || (matches!(face, 2) && v <= top_sky[i])
+                            })
                         })
-                    })
-            });
+                });
         if registry.emission(b) == 0 && block_settled && sky_settled {
             let mut out = vec![0u8; CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE];
             if do_sky && !solid {
@@ -738,9 +753,9 @@ pub fn compute_chunk_light_2ch(
         }
     }
 
-    // One padded solidity map shared by both channels (built once; the BFS
+    // One padded light-cost map shared by both channels (built once; the BFS
     // inner loops index it instead of palette-decoding per neighbor visit).
-    let solid_map = padded_solidity(chunk, registry);
+    let cost = padded_cost(chunk, registry);
 
     // --- Block light (low nibble) ---
     //
@@ -758,12 +773,12 @@ pub fn compute_chunk_light_2ch(
     let block = if block_dark {
         vec![0u8; CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE]
     } else {
-        flood_block_light(chunk, registry, block_borders, solid_map.clone())
+        flood_block_light(chunk, registry, block_borders, cost.clone())
     };
 
     // --- Sky light (high nibble) ---
     let sky = if do_sky {
-        compute_padded_sky(&solid_map, top_sky, sky_borders)
+        compute_padded_sky(&cost, top_sky, sky_borders)
     } else {
         vec![0u8; CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE]
     };
@@ -784,9 +799,9 @@ fn flood_block_light(
     chunk: &Chunk,
     registry: &BlockRegistry,
     block_borders: &NeighborLight,
-    solid_map: Vec<bool>,
+    cost: Vec<u8>,
 ) -> Vec<u8> {
-    let mut vol = PaddedChunk::build(chunk, registry, block_borders, solid_map);
+    let mut vol = PaddedChunk::build(chunk, registry, block_borders, cost);
     propagate_block_light(&mut vol);
     let mut out = vec![0u8; CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE];
     for pos in LocalPos::iter() {
@@ -815,13 +830,18 @@ fn flood_block_light(
 /// chunk borders (e.g. under an overhang straddling a boundary). The ±Y
 /// planes are ignored — vertical sky is handled by `top_sky` (down) and not
 /// needed upward.
-/// Padded (34³) solidity map for one chunk: border shell is non-solid, center
-/// cells resolve through the registry ONCE. Both light channels' BFS loops
+/// A padded cell's light cost: light never enters it.
+const OPAQUE: u8 = u8::MAX;
+
+/// Padded (34³) light-cost map for one chunk: [`OPAQUE`] where light never
+/// enters, else what a cell takes from light entering it beyond the usual
+/// step — 0 for clear cells, a filter's own for ice (ADR-0027). The border
+/// shell is clear; center cells resolve through the registry ONCE. Both light channels' BFS loops
 /// test this map instead of doing a palette decode (`chunk.get`) per neighbor
 /// visit — the hot inner loop of relighting touches solidity ~150k+ times per
 /// non-uniform chunk, so paying 32k decodes up front is a large net win.
-fn padded_solidity(chunk: &Chunk, registry: &BlockRegistry) -> Vec<bool> {
-    let mut solid = vec![false; PAD * PAD * PAD];
+fn padded_cost(chunk: &Chunk, registry: &BlockRegistry) -> Vec<u8> {
+    let mut solid = vec![0u8; PAD * PAD * PAD];
     // Row by row (`Chunk::decode_row`), as the mesher's snapshot reads a
     // chunk: a row's 32 cells are consecutive in the padded map too.
     let mut row = [crate::BlockId::AIR; CHUNK_SIZE];
@@ -831,14 +851,18 @@ fn padded_solidity(chunk: &Chunk, registry: &BlockRegistry) -> Vec<bool> {
             let start = PaddedChunk::idx(1, y + 1, z + 1);
             for (cell, &b) in solid[start..start + CHUNK_SIZE].iter_mut().zip(&row) {
                 // Light-blocking: OPAQUE, not the physical `solid` (ADR-0011).
-                *cell = registry.is_opaque(b);
+                *cell = if registry.is_opaque(b) {
+                    OPAQUE
+                } else {
+                    registry.filter(b)
+                };
             }
         }
     }
     solid
 }
 
-fn compute_padded_sky(solid_map: &[bool], top_sky: &[u8], sky: &NeighborSky) -> Vec<u8> {
+fn compute_padded_sky(cost: &[u8], top_sky: &[u8], sky: &NeighborSky) -> Vec<u8> {
     let n = CHUNK_SIZE;
     let mut light = vec![0u8; PAD * PAD * PAD];
     let idx = PaddedChunk::idx;
@@ -861,11 +885,12 @@ fn compute_padded_sky(solid_map: &[bool], top_sky: &[u8], sky: &NeighborSky) -> 
     // Border ring cells are light SOURCES only, never receivers/conduits
     // (LightVolume::accepts_spread) — they are handled at seed time below
     // and never enter the buckets.
+    // A filter cell (ice, ADR-0027) takes its toll from what enters it.
     macro_rules! try_set {
         ($i:expr, $val:expr) => {{
             let i = $i;
-            let val = $val;
-            if val > 0 && !solid_map[i] && light[i] < val {
+            let val = $val.saturating_sub(cost[i]);
+            if val > 0 && cost[i] != OPAQUE && light[i] < val {
                 light[i] = val;
                 if val > 1 {
                     buckets[val as usize].push(i as u32);
@@ -916,11 +941,16 @@ fn compute_padded_sky(solid_map: &[bool], top_sky: &[u8], sky: &NeighborSky) -> 
             if top == MAX_LIGHT {
                 let (cu, cv) = (u + 1, v + 1);
                 let mut y = n;
-                while y >= 1 && !solid_map[idx(cu, y, cv)] {
+                while y >= 1 && cost[idx(cu, y, cv)] == 0 {
                     let i = idx(cu, y, cv);
                     light[i] = MAX_LIGHT;
                     buckets[MAX_LIGHT as usize].push(i as u32);
                     y -= 1;
+                }
+                // Daylight falling onto a filter enters it dimmed (ADR-0027),
+                // and is ordinary light below.
+                if y >= 1 {
+                    try_set!(idx(cu, y, cv), MAX_LIGHT);
                 }
             } else if top > 1 {
                 // Dimmer overhead light attenuates immediately going down.
@@ -945,7 +975,8 @@ fn compute_padded_sky(solid_map: &[bool], top_sky: &[u8], sky: &NeighborSky) -> 
     }
 
     // --- Flood, strictly decreasing level. Every 15 already sits atop a
-    // solid or another 15 (the column fill runs to the first solid), so the
+    // solid, a filter or another 15 (the column fill runs to the first cell
+    // that is not clear, and a filter is entered dimmed), so the
     // going-down-keeps-15 rule has no remaining work: every spread here
     // attenuates by exactly 1. Interior-only receives; the ring never
     // conducts. Popped cells whose stored level moved on are stale — skip.
@@ -959,13 +990,14 @@ fn compute_padded_sky(solid_map: &[bool], top_sky: &[u8], sky: &NeighborSky) -> 
             let spread = (level - 1) as u8;
             for off in OFFS {
                 let ni = (i as isize + off) as usize;
-                if !interior[ni] || solid_map[ni] {
+                if !interior[ni] || cost[ni] == OPAQUE {
                     continue;
                 }
-                if light[ni] < spread {
-                    light[ni] = spread;
-                    if spread > 1 {
-                        buckets[spread as usize].push(ni as u32);
+                let into = spread.saturating_sub(cost[ni]);
+                if light[ni] < into {
+                    light[ni] = into;
+                    if into > 1 {
+                        buckets[into as usize].push(ni as u32);
                     }
                 }
             }
@@ -1883,6 +1915,95 @@ mod tests {
         assert_eq!(chunk_column_heights(&Chunk::filled(glass), &reg)[0], None);
     }
 
+    /// Sea ice over water (ADR-0027): daylight enters the ice dimmed by its
+    /// filter and falls a level a block below it, as any light under 15
+    /// does. Ice was opaque until 2026-12, and the water under it black.
+    #[test]
+    fn daylight_is_dimmed_under_sea_ice() {
+        use crate::registry::{ICE, WATER};
+        let reg = BlockRegistry::default_set();
+        let filter = reg.filter(ICE);
+        assert!(filter > 0 && !reg.is_opaque(ICE) && reg.is_solid(ICE));
+        let mut chunk = Chunk::new_air();
+        for pos in LocalPos::iter() {
+            match pos.y() {
+                ..20 => chunk.set(pos, WATER),
+                20 => chunk.set(pos, ICE),
+                _ => {}
+            }
+        }
+        let (light, _) = compute_chunk_light_2ch(
+            &chunk,
+            &reg,
+            &no_borders(),
+            &no_sky(),
+            &open_sky_top(),
+            true,
+        );
+        let sky = |y: u8| light[LocalPos::new(16, y, 16).index()] >> 4;
+        assert_eq!(sky(21), MAX_LIGHT, "above the ice");
+        assert_eq!(sky(20), MAX_LIGHT - filter, "in the ice");
+        assert_eq!(sky(19), MAX_LIGHT - filter - 1, "just under it");
+        assert_eq!(sky(10), (MAX_LIGHT - filter).saturating_sub(10));
+        assert_eq!(sky(0), 0, "deep under the ice is dark");
+    }
+
+    /// Block light pays a filter block's toll too.
+    #[test]
+    fn torchlight_is_dimmed_through_ice() {
+        use crate::registry::{ICE, LAMP};
+        let reg = BlockRegistry::default_set();
+        let mut chunk = Chunk::new_air();
+        chunk.set(LocalPos::new(10, 10, 10), LAMP);
+        chunk.set(LocalPos::new(11, 10, 10), ICE);
+        let (light, _) = compute_chunk_light_2ch(
+            &chunk,
+            &reg,
+            &no_borders(),
+            &no_sky(),
+            &vec![0u8; CHUNK_SIZE * CHUNK_SIZE],
+            false,
+        );
+        let block = |x: u8| light[LocalPos::new(x, 10, 10).index()] & 0x0F;
+        let e = reg.emission(LAMP);
+        assert_eq!(block(9), e - 1, "through air");
+        assert_eq!(block(11), e - 1 - reg.filter(ICE), "into the ice");
+    }
+
+    /// A chunk all of ice under open sky must not take the all-clear
+    /// shortcut (15 in every cell): it is lit as the flood lights it.
+    #[test]
+    fn a_uniform_ice_chunk_under_open_sky_is_dimmed() {
+        use crate::registry::ICE;
+        let reg = BlockRegistry::default_set();
+        let run = |chunk: &Chunk| {
+            compute_chunk_light_2ch(chunk, &reg, &no_borders(), &no_sky(), &open_sky_top(), true).0
+        };
+        let fast = run(&Chunk::filled(ICE));
+        let full = run(&full_path_chunk(ICE));
+        assert_eq!(
+            fast[LocalPos::new(5, 31, 5).index()] >> 4,
+            MAX_LIGHT - reg.filter(ICE)
+        );
+        assert_eq!(fast, full, "the uniform path disagrees with the flood");
+    }
+
+    /// The skylight heightmap stops at the first block that takes anything
+    /// from the sky, so everything under ice goes through the flood: a
+    /// column above the heightmap's top is 15 all the way down.
+    #[test]
+    fn ice_sets_the_skylight_heightmap() {
+        use crate::registry::ICE;
+        let reg = BlockRegistry::default_set();
+        let mut chunk = Chunk::new_air();
+        chunk.set(LocalPos::new(3, 20, 4), ICE);
+        assert_eq!(
+            chunk_column_heights(&chunk, &reg)[column_index(3, 4)],
+            Some(20)
+        );
+        assert_eq!(chunk_column_heights(&Chunk::filled(ICE), &reg)[0], Some(31));
+    }
+
     /// A chunk of `block` everywhere that is NOT stored uniform, so
     /// `compute_chunk_light_2ch` takes the full path for it: the reference
     /// every fast-path answer is checked against.
@@ -2601,28 +2722,38 @@ mod tests {
         chunk
     }
 
-    /// The padded opacity map read by rows is the one read cell by cell.
+    /// The padded light-cost map read by rows is the one read cell by cell.
     #[test]
-    fn padded_solidity_matches_per_cell_reads() {
+    fn padded_cost_matches_per_cell_reads() {
         let reg = BlockRegistry::default_set();
         for seed in 0..6 {
             let mut chunk = rough_chunk(seed);
             // Water is not opaque; the map must ask the registry, not `is_air`.
             chunk.set(LocalPos::new(3, 30, 3), crate::registry::WATER);
-            let solid = padded_solidity(&chunk, &reg);
+            chunk.set(LocalPos::new(4, 30, 3), crate::registry::ICE);
+            let cost = padded_cost(&chunk, &reg);
             for z in 0..PAD {
                 for y in 0..PAD {
                     for x in 0..PAD {
-                        let want = PaddedChunk::center_local(x, y, z)
-                            .is_some_and(|p| reg.is_opaque(chunk.get(p)));
-                        assert_eq!(solid[PaddedChunk::idx(x, y, z)], want, "at {x},{y},{z}");
+                        let want = PaddedChunk::center_local(x, y, z).map_or(0, |p| {
+                            let b = chunk.get(p);
+                            if reg.is_opaque(b) {
+                                OPAQUE
+                            } else {
+                                reg.filter(b)
+                            }
+                        });
+                        assert_eq!(cost[PaddedChunk::idx(x, y, z)], want, "at {x},{y},{z}");
                     }
                 }
             }
         }
         let stone = Chunk::filled(STONE);
         assert_eq!(
-            padded_solidity(&stone, &reg).iter().filter(|&&s| s).count(),
+            padded_cost(&stone, &reg)
+                .iter()
+                .filter(|&&c| c == OPAQUE)
+                .count(),
             CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE
         );
     }
@@ -2637,8 +2768,7 @@ mod tests {
         for seed in 0..8 {
             let chunk = rough_chunk(seed);
             // No emitter, dark borders: the flood itself finds nothing...
-            let flooded =
-                flood_block_light(&chunk, &reg, &no_borders(), padded_solidity(&chunk, &reg));
+            let flooded = flood_block_light(&chunk, &reg, &no_borders(), padded_cost(&chunk, &reg));
             assert!(
                 flooded.iter().all(|&v| v == 0),
                 "seed {seed}: a flood with no source lit something"
@@ -2663,7 +2793,7 @@ mod tests {
             borders[2] = Some(vec![12u8; CHUNK_SIZE * CHUNK_SIZE]);
             let (light, _) =
                 compute_chunk_light_2ch(&chunk, &reg, &borders, &NEIGHBOR_SKY_NONE, &top, true);
-            let want = flood_block_light(&chunk, &reg, &borders, padded_solidity(&chunk, &reg));
+            let want = flood_block_light(&chunk, &reg, &borders, padded_cost(&chunk, &reg));
             assert!(
                 want.iter().any(|&v| v != 0),
                 "seed {seed}: border light reached nothing"
@@ -2681,7 +2811,7 @@ mod tests {
             lit.set(LocalPos::new(16, 28, 16), LAMP);
             let (light, _) =
                 compute_chunk_light_2ch(&lit, &reg, &no_borders(), &NEIGHBOR_SKY_NONE, &top, true);
-            let want = flood_block_light(&lit, &reg, &no_borders(), padded_solidity(&lit, &reg));
+            let want = flood_block_light(&lit, &reg, &no_borders(), padded_cost(&lit, &reg));
             assert_eq!(
                 want[LocalPos::new(16, 28, 16).index()],
                 crate::registry::LAMP_EMISSION

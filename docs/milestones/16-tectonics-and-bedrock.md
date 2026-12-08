@@ -162,6 +162,12 @@ caves, ore, or rock's effect on erosion (milestones 17–20).
      depth is copied after it is drawn and both water shaders absorb by
      the water between surface and bed. A depth copy a frame — the
      owner's `--bench` should show whether it costs anything.
+2c. **Translucent ice** (the owner, 2026-12-07: "we might as well do
+   translucent ice AND the rest of milestone 16"; asked for on his
+   flight of version 22): ice lets some light through and is drawn
+   translucent, near and far, and the LOD keeps the seabed under frozen
+   water (ADR-0027). No generator change. **Built 2026-12-08** — see
+   ADR-0027's *As built*; before/after in `docs/gallery/m16/ice-2c-*`.
 3. **Provinces and ages**; the bedrock map; the cross-section tool.
 4. **Strata in the chunks**: datum, structure, units; the engine's
    hidden-opaque-chunk shortcut; the bench.

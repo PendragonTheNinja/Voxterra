@@ -421,9 +421,19 @@ impl MeshInput {
     /// The last clause is what makes an ocean cost a surface instead of a
     /// volume: water-water faces vanish. Both meshers use this, or the
     /// differential test catches the drift.
+    ///
+    /// And between water and ice no face is drawn (ADR-0027): sea ice is one
+    /// surface, its top, seen from either side. See-through faces blend in
+    /// the order they are drawn, not by distance, and a second face under
+    /// the ice — the water's, or the ice's own underside — came out as
+    /// chunk-sized squares of grey and blue.
     #[inline]
     fn shows_face(&self, block: BlockId, n: [i32; 3]) -> bool {
-        !self.is_opaque(n[0], n[1], n[2]) && self.block(n[0], n[1], n[2]) != block
+        use vox_core::registry::{ICE, WATER};
+        let nb = self.block(n[0], n[1], n[2]);
+        !self.is_opaque(n[0], n[1], n[2])
+            && nb != block
+            && !matches!((block, nb), (WATER, ICE) | (ICE, WATER))
     }
 
     /// Block id at chunk-relative coords.
@@ -1863,6 +1873,67 @@ mod tests {
                 layer / 6,
                 WATER.0 as u32,
                 "a non-water face in the transparent pass"
+            );
+        }
+    }
+
+    /// Between water and ice no face is drawn (ADR-0027): sea ice is one
+    /// surface, its top, seen from above and below. See-through faces blend
+    /// in the order they are drawn, not by distance: the water's face under
+    /// the ice gave chunk-sized squares of grey and blue (by chunk draw
+    /// order), and the ice's own underside, emitted after its top, was
+    /// blended over it from above. The ice's top absorbs by the water under
+    /// it in the shader, as the water's own surface does.
+    #[test]
+    fn water_and_ice_show_no_face_to_each_other() {
+        use vox_core::registry::{BlockRegistry, ICE, WATER as REAL_WATER};
+        let reg = BlockRegistry::default_set();
+        let mut chunk = Chunk::new_air();
+        for z in 0..N as u8 {
+            for x in 0..N as u8 {
+                chunk.set(LocalPos::new(x, 5, z), STONE);
+                for y in 6..10 {
+                    chunk.set(LocalPos::new(x, y, z), REAL_WATER);
+                }
+                chunk.set(LocalPos::new(x, 10, z), ICE);
+            }
+        }
+        // Ice beside open water, too: its side shows, the water's does not.
+        chunk.set(LocalPos::new(4, 10, 4), REAL_WATER);
+        let naive = mesh_chunk_naive(&chunk, &ChunkNeighbors::NONE, WHITE, |b| reg.is_opaque(b));
+        let greedy = mesh_chunk(&chunk, &ChunkNeighbors::NONE, WHITE, |b| reg.is_opaque(b));
+        // Area of the transparent triangles of `block` lying flat at height
+        // `y` — by triangle, since the greedy mesher fans its quads.
+        let area = |m: &MeshData, block: BlockId, y: f32| -> f32 {
+            m.transparent_indices()
+                .chunks_exact(3)
+                .map(|t| [0, 1, 2].map(|k| m.vertices[t[k] as usize]))
+                .filter(|v| v[0].layer / 6 == u32::from(block.0))
+                .filter(|v| v.iter().all(|v| v.position[1] == y))
+                .map(|[a, b, c]| {
+                    let (e1, e2) = (sub(b.position, a.position), sub(c.position, a.position));
+                    cross(e1, e2)[1].abs() / 2.0
+                })
+                .sum()
+        };
+        let cells = (N * N - 1) as f32;
+        for (name, mesh) in [("naive", &naive), ("greedy", &greedy)] {
+            assert_eq!(
+                area(mesh, REAL_WATER, 10.0),
+                0.0,
+                "{name}: water's face under the ice"
+            );
+            assert_eq!(
+                area(mesh, ICE, 10.0),
+                0.0,
+                "{name}: the ice's face on the water"
+            );
+            assert_eq!(area(mesh, ICE, 11.0), cells, "{name}: the ice's top");
+            // The hole's own surface, against the air, is still water's.
+            assert_eq!(
+                area(mesh, REAL_WATER, 11.0),
+                1.0,
+                "{name}: the hole's surface"
             );
         }
     }
@@ -3419,6 +3490,9 @@ pub struct LodCells<'a> {
     pub heights: &'a [i32],
     pub tops: &'a [BlockId],
     pub water: &'a [i32],
+    /// Whether a cell's water is frozen at its top (ADR-0027): its surface
+    /// is drawn with a translucent sheet of ice a block above it.
+    pub frozen: &'a [bool],
 }
 
 /// The sea's water for a heightfield: sea level over every cell below it.
@@ -3446,6 +3520,7 @@ pub fn mesh_lod_surface(
             heights,
             tops,
             water: &water,
+            frozen: &vec![false; heights.len()],
         },
         h_stride,
         origin_y,
@@ -3473,8 +3548,10 @@ pub fn mesh_lod_cells(
         heights,
         tops,
         water,
+        frozen,
     } = cells;
     assert_eq!(water.len(), heights.len(), "a water level per cell");
+    assert_eq!(frozen.len(), heights.len(), "a frozen mark per cell");
     assert_eq!(
         heights.len(),
         LOD_CELLS * LOD_CELLS,
@@ -3547,6 +3624,19 @@ pub fn mesh_lod_cells(
     // and open seabed are unmoving almost everywhere: an open-ocean node's
     // ground drops from 1 024 top quads to one.
     let still = |cx: i32, cz: i32| at(cx, cz) == coarse_at(cx, cz);
+    // Daylight on a cell's ground (0..1): full, but under frozen water what
+    // the flood leaves it (ADR-0027) — the ice takes its filter, and the
+    // water a level a block below it, so a bed 12+ blocks under ice is dark,
+    // as full resolution's is. Ground of different light never merges.
+    let ground_sky = |cx: i32, cz: i32| -> f32 {
+        let k = (cz * n + cx) as usize;
+        if !frozen[k] || water[k] == LOD_DRY {
+            return sky;
+        }
+        let under_ice = water[k] - heights[k]; // the ice's cell is 1
+        let light = 16 - i32::from(vox_core::registry::ICE_FILTER) - under_ice;
+        light.clamp(0, 15) as f32 / 15.0
+    };
     let mut covered = vec![false; LOD_CELLS * LOD_CELLS];
     let idx = |cx: i32, cz: i32| (cz * n + cx) as usize;
     for cz in 0..n {
@@ -3559,8 +3649,13 @@ pub fn mesh_lod_cells(
             // Cells along x, then whole rows along z.
             let (mut wx, mut wz) = (1, 1);
             if merge_flat && still(cx, cz) {
+                let lit = ground_sky(cx, cz);
                 let joins = |x: i32, z: i32| {
-                    !covered[idx(x, z)] && still(x, z) && at(x, z) == h && top_of(x, z) == block
+                    !covered[idx(x, z)]
+                        && still(x, z)
+                        && at(x, z) == h
+                        && top_of(x, z) == block
+                        && ground_sky(x, z) == lit
                 };
                 while cx + wx < n && joins(cx + wx, cz) {
                     wx += 1;
@@ -3588,7 +3683,7 @@ pub fn mesh_lod_cells(
                     top,
                     s,
                     layer,
-                    sky,
+                    ground_sky(cx, cz),
                     top_shade,
                 );
             } else {
@@ -3603,7 +3698,7 @@ pub fn mesh_lod_cells(
                             s,
                             s,
                             layer,
-                            sky,
+                            ground_sky(x, z),
                             top_shade * slope_shade(x, z),
                             [coarse_top; 4],
                         );
@@ -3624,6 +3719,7 @@ pub fn mesh_lod_cells(
         u_vertical: bool,
         corners: [(i32, i32); 2],
         layer: u32,
+        sky: f32,
         shade: f32,
         morph: (f32, f32),
     }
@@ -3653,14 +3749,7 @@ pub fn mesh_lod_cells(
                     _ => (cx, cz - 1),
                 };
                 let inside = (0..n).contains(&nx) && (0..n).contains(&nz);
-                // Ice's skirt is only the ice: hung deeper, it showed from
-                // below as a lit grid across a frozen lake's underside (the
-                // owner's walk), and frozen water is level between nodes.
-                let skirt = if top_of(cx, cz) == vox_core::registry::ICE {
-                    1
-                } else {
-                    skirt_depth_blocks
-                };
+                let skirt = skirt_depth_blocks;
                 // How low this node's own ground lies near a border cell:
                 // the neighbouring node's ground beside a cliff is as low (a
                 // coarser one, sampling the lowest of a wider span, lower
@@ -3781,6 +3870,7 @@ pub fn mesh_lod_cells(
                     u_vertical,
                     corners,
                     layer,
+                    sky: ground_sky(cx, cz),
                     shade,
                     morph: (morph_bottom, coarse_top),
                 });
@@ -3811,73 +3901,11 @@ pub fn mesh_lod_cells(
             wall.u_vertical,
             (&left, &right),
             wall.layer,
-            sky,
+            wall.sky,
             wall.shade,
             wall.morph,
         );
     }
-    // Ice from below (the owner's walk, M14): a frozen lake or sea is ground
-    // whose top block is ice, and a top face cannot be seen from beneath —
-    // swimming under distant ice showed the sky straight through it, ruled
-    // by the cells' walls. Its underside, a block down, faces down, unlit by
-    // the sky, as full resolution's ice is from below. Runs along a row at
-    // one height merge, as the water's do.
-    let under_shade = face_brightness(1, false);
-    let ice_layer = layer_of(vox_core::registry::ICE, 3);
-    let w_cell = h_stride as f32;
-    let iced = |cx: i32, cz: i32| (top_of(cx, cz) == vox_core::registry::ICE).then(|| at(cx, cz));
-    for cz in 0..n {
-        let mut cx = 0;
-        while cx < n {
-            let Some(h) = iced(cx, cz) else {
-                cx += 1;
-                continue;
-            };
-            let run_start = cx;
-            while cx < n && iced(cx, cz) == Some(h) && still(cx, cz) == still(run_start, cz) {
-                cx += 1;
-            }
-            let bottom = (h - origin_y) as f32;
-            // It morphs with the top above it: a cell still at the next
-            // level stays put; a moving one follows its own coarse height.
-            let morph = |x: i32| (coarse_at(x, cz) - origin_y) as f32;
-            // A run of still cells shares one quad; a moving cell keeps its own.
-            if still(run_start, cz) {
-                emit_lod_rect(
-                    &mut mesh,
-                    [
-                        (run_start * h_stride) as f32,
-                        bottom,
-                        (cz * h_stride) as f32,
-                    ],
-                    axis_unit(0),
-                    axis_unit(2),
-                    (cx - run_start) as f32 * w_cell,
-                    w_cell,
-                    ice_layer,
-                    0.0,
-                    under_shade,
-                    [bottom; 4],
-                );
-            } else {
-                for x in run_start..cx {
-                    emit_lod_rect(
-                        &mut mesh,
-                        [(x * h_stride) as f32, bottom, (cz * h_stride) as f32],
-                        axis_unit(0),
-                        axis_unit(2),
-                        w_cell,
-                        w_cell,
-                        ice_layer,
-                        0.0,
-                        under_shade,
-                        [morph(x); 4],
-                    );
-                }
-            }
-        }
-    }
-
     // The water surface (ADR-0011 decision 1c; M14 for rivers and lakes): a
     // translucent quad at each cell's water level over every cell with water
     // standing on it, after all the ground, so it lands in the transparent
@@ -3888,22 +3916,27 @@ pub fn mesh_lod_cells(
     mesh.opaque_index_count = mesh.indices.len() as u32;
     let water_layer = layer_of(vox_core::registry::WATER, 2);
     let w = h_stride as f32;
+    // Frozen water (ADR-0027) as full resolution draws it: one translucent
+    // surface, the ice's top, over the bed — the shader absorbs under it by
+    // the water's depth, as under the water's own surface.
+    let ice_layer = layer_of(vox_core::registry::ICE, 2);
     let wet = |cx: i32, cz: i32| {
-        let level = water[(cz * n + cx) as usize];
-        (level != LOD_DRY && level > at(cx, cz)).then_some(level)
+        let k = (cz * n + cx) as usize;
+        let level = water[k];
+        (level != LOD_DRY && level > at(cx, cz)).then_some((level, frozen[k]))
     };
     for cz in 0..n {
         let mut cx = 0;
         while cx < n {
-            let Some(level) = wet(cx, cz) else {
+            let Some((level, iced)) = wet(cx, cz) else {
                 cx += 1;
                 continue;
             };
-            let sea_top = (level + 1 - origin_y) as f32;
             let run_start = cx;
-            while cx < n && wet(cx, cz) == Some(level) {
+            while cx < n && wet(cx, cz) == Some((level, iced)) {
                 cx += 1;
             }
+            let sea_top = (level + 1 - origin_y) as f32;
             emit_lod_rect(
                 &mut mesh,
                 [
@@ -3915,7 +3948,7 @@ pub fn mesh_lod_cells(
                 axis_unit(0),
                 w,
                 (cx - run_start) as f32 * w,
-                water_layer,
+                if iced { ice_layer } else { water_layer },
                 sky,
                 top_shade,
                 // Flat, and the same at every level: nothing to morph.
@@ -3956,54 +3989,113 @@ mod heightfield_tests {
     /// Rivers and lakes far off (M14): water stands at each cell's own
     /// level, over its own cells only, and runs at different levels are
     /// separate surfaces.
-    /// Ice can be seen from below (the owner's walk, M14): under a distant
-    /// frozen lake the sky showed straight through the ice, ruled by its
-    /// cells' walls, since the LOD drew only its top. Its underside faces
-    /// down a block below that top, unlit by the sky, over every ice cell.
+    /// Distant frozen water is drawn as up close (ADR-0027): the ground
+    /// under it is its bed, and its surface — the ice's top, a block above
+    /// the last water — is one translucent sheet in the transparent range,
+    /// seen from either side. Until 2026-12 the LOD raised a frozen cell to
+    /// an opaque ice cap with a hand-made underside and nothing below it.
     #[test]
-    fn lod_ice_has_an_underside() {
+    fn lod_frozen_water_is_ice_over_water_over_its_bed() {
         let n = LOD_CELLS;
-        let mut heights = flat(50);
-        let mut tops = vec![vox_core::registry::GRASS; n * n];
+        let (ice, water_b) = (vox_core::registry::ICE, vox_core::registry::WATER);
+        let heights = flat(10);
+        let tops = vec![vox_core::registry::SILT; n * n];
+        let water = vec![30; n * n];
+        let mut frozen = vec![false; n * n];
         for z in 4..8 {
             for x in 2..30 {
-                heights[z * n + x] = 30;
-                tops[z * n + x] = vox_core::registry::ICE;
+                frozen[z * n + x] = true;
             }
         }
-        let water = vec![LOD_DRY; n * n];
+        let layer = |b: BlockId, _: usize| u32::from(b.0);
         let mesh = mesh_lod_cells(
             LodCells {
                 heights: &heights,
                 tops: &tops,
                 water: &water,
+                frozen: &frozen,
             },
             4,
             0,
-            |_, _| 0,
+            layer,
             4,
             true,
         );
-        let opaque = &mesh.indices[..mesh.opaque_index_count as usize];
-        let mut under = 0.0;
-        for tri in opaque.chunks_exact(3) {
-            let [a, b, c] = [0, 1, 2].map(|k| mesh.vertices[tri[k] as usize].position);
-            let (u, v) = (
-                [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
-                [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
-            );
-            let ny = u[2] * v[0] - u[0] * v[2];
-            if ny < 0.0 && a[1] == b[1] && b[1] == c[1] {
-                assert_eq!(a[1], 30.0, "the underside at the ice's bottom");
-                assert!(
-                    tri.iter().all(|&k| mesh.vertices[k as usize].sky == 0.0),
-                    "the underside is unlit by the sky"
-                );
-                under += ny.abs() / 2.0;
-            }
+        let transparent = &mesh.indices[mesh.opaque_index_count as usize..];
+        let mut area = std::collections::BTreeMap::<(u32, i32), f32>::new();
+        for tri in transparent.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| mesh.vertices[tri[k] as usize]);
+            assert_eq!(a.position[1], c.position[1], "a sloped water surface");
+            let cross = (b.position[0] - a.position[0]) * (c.position[2] - a.position[2])
+                - (b.position[2] - a.position[2]) * (c.position[0] - a.position[0]);
+            *area.entry((a.layer, a.position[1] as i32)).or_default() += cross.abs() / 2.0;
         }
-        let area = (4 * 28 * 4 * 4) as f32;
-        assert_eq!(under, area, "the underside covers the ice, once");
+        let cell = 16.0;
+        let frozen_cells = (4 * 28) as f32;
+        let all = (n * n) as f32;
+        // Every cell's surface on top of its water (block 30, top 31): the
+        // ice's over frozen cells, the water's elsewhere — one sheet each.
+        assert_eq!(
+            area.get(&(u32::from(ice.0), 31)),
+            Some(&(frozen_cells * cell))
+        );
+        assert_eq!(
+            area.get(&(u32::from(water_b.0), 31)),
+            Some(&((all - frozen_cells) * cell))
+        );
+        assert_eq!(area.len(), 2, "{area:?}");
+        // The bed is drawn under the ice like any seabed.
+        let opaque = &mesh.indices[..mesh.opaque_index_count as usize];
+        let bed: f32 = opaque
+            .chunks_exact(3)
+            .map(|tri| [0, 1, 2].map(|k| mesh.vertices[tri[k] as usize]))
+            .filter(|v| v.iter().all(|v| v.position[1] == 11.0))
+            .map(|[a, b, c]| {
+                ((b.position[0] - a.position[0]) * (c.position[2] - a.position[2])
+                    - (b.position[2] - a.position[2]) * (c.position[0] - a.position[0]))
+                    .abs()
+                    / 2.0
+            })
+            .sum();
+        assert_eq!(bed, all * cell, "the bed under the ice");
+        // And lit as the flood lights it (ADR-0027): 20 blocks under ice is
+        // dark; under open water, daylight.
+        for tri in opaque.chunks_exact(3) {
+            let v = [0, 1, 2].map(|k| mesh.vertices[tri[k] as usize]);
+            if !v.iter().all(|v| v.position[1] == 11.0) {
+                continue;
+            }
+            let (x, z) = (
+                (v.iter().map(|v| v.position[0]).sum::<f32>() / 12.0) as usize,
+                (v.iter().map(|v| v.position[2]).sum::<f32>() / 12.0) as usize,
+            );
+            let want = if frozen[z * n + x] { 0.0 } else { 1.0 };
+            assert!(v.iter().all(|v| v.sky == want), "bed at cell ({x}, {z})");
+        }
+        // A shallow frozen pond: the bed a block under the ice's own cell
+        // holds what the water does there.
+        let shallow = vec![28; n * n];
+        let mesh = mesh_lod_cells(
+            LodCells {
+                heights: &shallow,
+                tops: &tops,
+                water: &water,
+                frozen: &vec![true; n * n],
+            },
+            4,
+            0,
+            layer,
+            4,
+            true,
+        );
+        let f = f32::from(vox_core::registry::ICE_FILTER);
+        let want = (15.0 - f - 1.0) / 15.0; // ice at 30, water at 29, bed 28
+        let opaque = &mesh.indices[..mesh.opaque_index_count as usize];
+        assert!(
+            opaque
+                .iter()
+                .all(|&i| mesh.vertices[i as usize].sky == want)
+        );
     }
 
     #[test]
@@ -4029,6 +4121,7 @@ mod heightfield_tests {
                 heights: &heights,
                 tops: &tops,
                 water: &water,
+                frozen: &[false; LOD_CELLS * LOD_CELLS],
             },
             4,
             0,

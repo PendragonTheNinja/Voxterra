@@ -221,8 +221,9 @@ fn fs_lod_transparent(in: VsOut) -> @location(0) vec4<f32> {
         discard;
     }
     let c = vec4<f32>(lod_lit(in, tex.rgb), mix(tex.a, 1.0, grazing));
-    if (in.layer == WATER_LAYER && abs(normal.y) > 0.5) {
-        return absorbed(c, water_depth(in.clip_position, in.world_rel));
+    if (looks_into_water(in.layer, normal)) {
+        let depth = water_depth(in.clip_position, in.world_rel);
+        return seen_into_water(c, in.layer, depth, to_eye.y > 0.0);
     }
     return c;
 }

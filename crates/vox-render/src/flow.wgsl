@@ -69,6 +69,34 @@ fn absorbed(c: vec4<f32>, thickness: f32) -> vec4<f32> {
 // Mirrors: vox_core::registry::L_WATER, vox_render::FLOW_MAX (pinned by a
 // test).
 const WATER_LAYER: u32 = 8u;
+// Ice (ADR-0027): see-through, and over frozen water the only surface drawn
+// (the water shows no face to it), so it looks down into the water too.
+const ICE_LAYER: u32 = 10u;
+
+// Whether a see-through face looks down into water and absorbs by its
+// depth: still water's own top, or the ice over frozen water — never a
+// waterfall's sheet, which stands in front of a cliff, not over a bed.
+fn looks_into_water(layer: u32, normal: vec3<f32>) -> bool {
+    return (layer == WATER_LAYER || layer == ICE_LAYER) && abs(normal.y) > 0.5;
+}
+
+// A surface looking down into water of `thickness`: water's own top deepens
+// toward DEEP_WATER (`absorbed`); ice keeps its own colour and opacity, laid
+// over the water beneath it as that deepens — the ice is white over deep
+// water, not deep water itself. Seen from below (`from_above` false), ice is
+// only itself, lit by the daylight on it: the bright ceiling under sea ice.
+fn seen_into_water(c: vec4<f32>, layer: u32, thickness: f32, from_above: bool) -> vec4<f32> {
+    if (layer != ICE_LAYER) {
+        return absorbed(c, thickness);
+    }
+    if (!from_above) {
+        return c;
+    }
+    let deep = 1.0 - exp(-thickness / WATER_CLARITY);
+    let a = c.a + deep * (1.0 - c.a);
+    let rgb = (c.rgb * c.a + DEEP_WATER * deep * (1.0 - c.a)) / max(a, 0.0001);
+    return vec4<f32>(rgb, a);
+}
 const FLOW_MAX: f32 = 4.0;
 const FLOW_CYCLE: f32 = 4.0;
 // How fast falling water's sides run down, blocks a second. A whole number

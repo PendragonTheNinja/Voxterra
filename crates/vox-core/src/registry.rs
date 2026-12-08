@@ -66,6 +66,10 @@ pub struct BlockType {
     pub opaque: bool,
     /// VISUAL: has geometry. Only air does not.
     pub renders: bool,
+    /// LIGHT (ADR-0027): how much light a non-opaque block takes from what
+    /// passes into it, on top of the usual step — 0 for clear blocks (air,
+    /// water), more for ice. Ignored for opaque blocks, which pass nothing.
+    pub filter: u8,
     /// Texture-array layer index for each of the six faces (see module docs
     /// for face order). Used by meshing/rendering from task 2 onward.
     pub faces: [u32; 6],
@@ -87,6 +91,7 @@ impl BlockType {
             solid: true,
             opaque: true,
             renders: true,
+            filter: 0,
             faces: [layer; 6],
             color,
             light_emission: 0,
@@ -102,6 +107,7 @@ impl BlockType {
             solid: true,
             opaque: true,
             renders: true,
+            filter: 0,
             faces: [side, side, top, bottom, side, side],
             color,
             light_emission: 0,
@@ -116,6 +122,7 @@ impl BlockType {
             solid: true,
             opaque: true,
             renders: true,
+            filter: 0,
             faces: [layer; 6],
             color,
             light_emission: emission,
@@ -131,8 +138,26 @@ impl BlockType {
             solid: false,
             opaque: false,
             renders: true,
+            filter: 0,
             faces: [L_WATER; 6],
             color: [0.20, 0.38, 0.62],
+            light_emission: 0,
+        }
+    }
+
+    /// Ice (ADR-0027): walked on like the ground, drawn in the transparent
+    /// pass, and passes daylight dimmed — under sea or lake ice the water
+    /// is dim, not black. It was an opaque cube until 2026-12.
+    fn ice() -> Self {
+        Self {
+            key: "",
+            name: "ice",
+            solid: true,
+            opaque: false,
+            renders: true,
+            filter: ICE_FILTER,
+            faces: [L_ICE; 6],
+            color: [0.70, 0.82, 0.95],
             light_emission: 0,
         }
     }
@@ -144,6 +169,7 @@ impl BlockType {
             solid: false,
             opaque: false,
             renders: false,
+            filter: 0,
             faces: [0; 6],
             color: [0.0, 0.0, 0.0],
             light_emission: 0,
@@ -165,10 +191,14 @@ pub const LAMP: BlockId = BlockId(7);
 pub const WATER: BlockId = BlockId(8);
 
 // --- Natural surfaces (M13 task 3, `docs/biomes.md`). Every one an opaque,
-// solid cube until block shapes exist. Ice is solid and opaque — sea ice is
-// walked on, and the water beneath it is dark — unlike water. ---
+// solid cube until block shapes exist — except ice, solid but translucent
+// (ADR-0027): sea ice is walked on, and the water beneath it is dim. ---
 pub const SNOW: BlockId = BlockId(9);
 pub const ICE: BlockId = BlockId(10);
+/// What ice takes from light passing into it (ADR-0027): under one block of
+/// it daylight is 12, about two-thirds as bright on the light curve, and it
+/// falls a level a block below.
+pub const ICE_FILTER: u8 = 3;
 pub const GRAVEL: BlockId = BlockId(11);
 pub const RED_SAND: BlockId = BlockId(12);
 pub const SANDSTONE: BlockId = BlockId(13);
@@ -298,7 +328,7 @@ impl BlockRegistry {
             BlockType::emitter("lamp", L_LAMP, [1.0, 0.93, 0.70], LAMP_EMISSION), // 7
             BlockType::water(),                                       // 8
             BlockType::uniform("snow", L_SNOW, [0.95, 0.97, 1.0]),    // 9
-            BlockType::uniform("ice", L_ICE, [0.70, 0.82, 0.95]),     // 10
+            BlockType::ice(),                                         // 10
             BlockType::uniform("gravel", L_GRAVEL, [0.52, 0.50, 0.48]), // 11
             BlockType::uniform("red sand", L_RED_SAND, [0.74, 0.42, 0.22]), // 12
             BlockType::uniform("sandstone", L_SANDSTONE, [0.84, 0.77, 0.58]), // 13
@@ -433,6 +463,23 @@ impl BlockRegistry {
         self.get(id).opaque
     }
 
+    /// LIGHT (ADR-0027): what this block takes from light passing into it,
+    /// beyond the usual step. 0 for clear and for opaque blocks.
+    #[inline]
+    pub fn filter(&self, id: BlockId) -> u8 {
+        let b = self.get(id);
+        if b.opaque { 0 } else { b.filter }
+    }
+
+    /// LIGHT (ADR-0027): does this block take anything from the sky — opaque,
+    /// or a filter? What the skylight heightmap asks: above a column's
+    /// highest such block, daylight is 15 all the way down.
+    #[inline]
+    pub fn dims_sky(&self, id: BlockId) -> bool {
+        let b = self.get(id);
+        b.opaque || b.filter > 0
+    }
+
     /// VISUAL: has geometry at all.
     #[inline]
     pub fn renders(&self, id: BlockId) -> bool {
@@ -510,14 +557,16 @@ mod tests {
         assert_eq!(reg.get(PEAT).name, "peat");
         assert_eq!(reg.len(), 26);
         // Every natural surface is an opaque solid cube (ADR-0011's three
-        // properties): ice above all, which unlike water is walked on.
+        // properties) but ice, which is solid and translucent (ADR-0027):
+        // walked on, unlike water, and passing light dimmed.
         for id in 9..=25 {
             let b = BlockId(id);
-            assert!(
-                reg.is_solid(b) && reg.is_opaque(b) && reg.renders(b),
-                "{id}"
-            );
+            assert!(reg.is_solid(b) && reg.renders(b), "{id}");
+            assert_eq!(reg.is_opaque(b), b != ICE, "{id}");
+            assert_eq!(reg.filter(b) > 0, b == ICE, "{id}");
+            assert!(reg.dims_sky(b), "{id}");
         }
+        assert!(!reg.dims_sky(WATER) && !reg.dims_sky(AIR));
     }
 
     #[test]

@@ -1307,21 +1307,19 @@ impl Generator {
     /// as the chunk generator classifies it, so a distant desert is sand, an
     /// ice cap snow, a seabed mud, sand or gravel.
     ///
-    /// A polar sea's cell rises to sea level as ice: ice is the solid top
-    /// there (ADR-0011's `solid` is the terrain top the LOD draws), and with
-    /// it the LOD sea surface stops at the ice edge as the near sea does.
-    ///
     /// And each cell's water (M14), for `vox_mesh::mesh_lod_cells`: the top
     /// block of the water standing on that same lowest column — a river's,
-    /// a lake's, the sea's — or `i32::MIN` (`vox_mesh::LOD_DRY`) for none. A
-    /// frozen lake, like a polar sea, rises to its ice.
+    /// a lake's, the sea's — or `i32::MIN` (`vox_mesh::LOD_DRY`) for none;
+    /// and whether that water is frozen at its top (a polar sea, a frozen
+    /// lake). Frozen water keeps its bed under it, and its ice is drawn
+    /// translucent (ADR-0027); until 2026-12 the cell rose to an ice cap.
     pub fn lod_surface(
         &self,
         origin_x: i64,
         origin_z: i64,
         h_stride: i64,
         sampling: LodSampling,
-    ) -> (Vec<i32>, Vec<BlockId>, Vec<i32>) {
+    ) -> (Vec<i32>, Vec<BlockId>, Vec<i32>, Vec<bool>) {
         debug_assert!(h_stride >= 1);
         let n = CHUNK_SIZE as i64;
         let probes = match sampling {
@@ -1332,6 +1330,7 @@ impl Generator {
         let mut heights = vec![0i32; (n * n) as usize];
         let mut tops = vec![blocks::AIR; (n * n) as usize];
         let mut water = vec![vox_mesh_dry(); (n * n) as usize];
+        let mut frozen = vec![false; (n * n) as usize];
         let mut samples = Vec::with_capacity((n * n) as usize);
         for cz in 0..n {
             for cx in 0..n {
@@ -1369,31 +1368,23 @@ impl Generator {
                     0
                 };
                 let wet = wet_top(&col.water);
-                // Sea ice is on the sea: a polar-sea column whose ground
-                // stands exactly at sea level has no water to freeze, and
-                // its top is its ground (the chunk generator's, which the
-                // LOD said was ice until milestone 16 moved the terrain
-                // onto such a column in
-                // `lod_surface_matches_full_resolution_in_every_biome`).
-                if col.biome == biome::Biome::PolarSea && h < SEA_LEVEL_BLOCKS {
-                    heights[at] = SEA_LEVEL_BLOCKS as i32;
-                    tops[at] = vox_core::registry::ICE;
-                } else if wet > h && self.block_in(&col, wet) == vox_core::registry::ICE {
-                    // A frozen lake: its ice is the top, as sea ice is.
-                    heights[at] = wet as i32;
-                    tops[at] = vox_core::registry::ICE;
-                } else {
-                    heights[at] = h as i32;
-                    tops[at] = self.block_in(&col, h);
-                    if wet > h {
-                        water[at] = wet as i32; // a river's or a lake's (M14)
-                    } else if h < SEA_LEVEL_BLOCKS {
-                        water[at] = SEA_LEVEL_BLOCKS as i32;
-                    }
+                heights[at] = h as i32;
+                tops[at] = self.block_in(&col, h);
+                // Frozen water keeps its bed (ADR-0027): the cell is water
+                // like any other, marked frozen, and the LOD draws its ice
+                // translucent over the seabed, as full resolution does. Sea
+                // ice is on the sea: a polar-sea column whose ground stands
+                // at sea level has no water to freeze.
+                if wet > h {
+                    water[at] = wet as i32; // a river's or a lake's (M14)
+                    frozen[at] = self.block_in(&col, wet) == vox_core::registry::ICE;
+                } else if h < SEA_LEVEL_BLOCKS {
+                    water[at] = SEA_LEVEL_BLOCKS as i32;
+                    frozen[at] = col.biome == biome::Biome::PolarSea;
                 }
             }
         }
-        (heights, tops, water)
+        (heights, tops, water, frozen)
     }
 }
 
@@ -1682,6 +1673,48 @@ mod tests {
         }
     }
 
+    /// Under distant sea ice the LOD has the seabed (ADR-0027): a frozen
+    /// cell is water like any other — its ground the seabed, its water at
+    /// sea level — marked frozen, so the far sea ice is drawn translucent
+    /// over a bed, as up close. Until 2026-12 the LOD raised it to an ice
+    /// cap with nothing under it (the owner: "went underwater around ice
+    /// and the LOD has no idea what to do").
+    #[test]
+    fn lod_keeps_the_seabed_under_sea_ice() {
+        use crate::biome::Biome;
+        let g = Generator::new(0xB10_3E5, WorldShape::new(65_536, 65_536).unwrap());
+        let (x, z) = (0..120i64)
+            .flat_map(|j| (0..120i64).map(move |i| (i * 541 + 3, j * 541 + 11)))
+            .find(|&(x, z)| {
+                g.column(x, z).biome == Biome::PolarSea
+                    && g.surface_height(x, z) < SEA_LEVEL_BLOCKS - 4
+            })
+            .expect("a polar sea");
+        let (ox, oz) = ((x >> 5) << 5, (z >> 5) << 5);
+        let (heights, tops, water, frozen) = g.lod_surface(ox, oz, 1, LodSampling::Exact);
+        let mut iced = 0;
+        for k in 0..heights.len() {
+            let (wx, wz) = (ox + (k % 32) as i64, oz + (k / 32) as i64);
+            let ice = g.block_at(wx, SEA_LEVEL_BLOCKS, wz) == vox_core::registry::ICE;
+            if !ice {
+                continue;
+            }
+            iced += 1;
+            let ground = g.surface_height(wx, wz);
+            assert_eq!(i64::from(heights[k]), ground, "the seabed at ({wx}, {wz})");
+            assert_eq!(tops[k], g.block_at(wx, ground, wz));
+            assert_eq!(water[k], SEA_LEVEL_BLOCKS as i32);
+            assert!(frozen[k], "not marked frozen at ({wx}, {wz})");
+        }
+        assert!(iced > 0, "no sea ice in the node");
+        assert!(
+            frozen
+                .iter()
+                .zip(&water)
+                .all(|(&f, &w)| !f || w != vox_mesh_dry())
+        );
+    }
+
     /// M13 criterion 7, near and far agree: at stride 1 a LOD cell is one
     /// column, and its height and top block are exactly the solid top full
     /// resolution generates there — in every biome, polar sea ice included.
@@ -1703,15 +1736,19 @@ mod tests {
             // within the grid (`cliff_mask`), the chunk's and the node's
             // being one and the same at stride 1.
             let (ox, oz) = ((x >> 5) << 5, (z >> 5) << 5);
-            let (heights, tops, _) = g.lod_surface(ox, oz, 1, LodSampling::Exact);
+            let (heights, tops, _, frozen) = g.lod_surface(ox, oz, 1, LodSampling::Exact);
             for cz in 0..32i64 {
                 for cx in 0..32i64 {
                     let at = (cz * 32 + cx) as usize;
                     let (wx, wz) = (ox + cx, oz + cz);
                     let h = i64::from(heights[at]);
                     assert_eq!(tops[at], g.block_at(wx, h, wz), "{biome:?} at ({wx}, {wz})");
-                    // The solid top: nothing solid above it, and it is solid.
-                    assert_ne!(g.block_at(wx, h + 1, wz), vox_core::registry::ICE);
+                    // The solid top: nothing solid above it, and it is solid
+                    // — but for frozen water, whose bed is the top and whose
+                    // ice is drawn over it (ADR-0027).
+                    if !frozen[at] {
+                        assert_ne!(g.block_at(wx, h + 1, wz), vox_core::registry::ICE);
+                    }
                     assert!(
                         ![blocks::AIR, blocks::WATER].contains(&tops[at]),
                         "{biome:?}: LOD top {:?} at ({wx}, {wz})",
@@ -1719,17 +1756,11 @@ mod tests {
                     );
                 }
             }
-            // Coarser: heights are the plain heightfield's, except polar
-            // seas and frozen lakes (M14), raised to their ice.
-            let (h8, t8, _) = g.lod_surface(ox, oz, 8, LodSampling::Sparse);
+            // Coarser: heights are the plain heightfield's, frozen water's
+            // bed included (until ADR-0027 it rose to its ice).
+            let (h8, _, _, _) = g.lod_surface(ox, oz, 8, LodSampling::Sparse);
             let plain = g.lod_heightfield(ox, oz, 8, LodSampling::Sparse);
-            for k in 0..h8.len() {
-                if t8[k] == vox_core::registry::ICE {
-                    assert!(plain[k] <= h8[k]);
-                } else {
-                    assert_eq!(h8[k], plain[k], "{biome:?}");
-                }
-            }
+            assert_eq!(h8, plain, "{biome:?}");
         }
     }
 
@@ -2842,13 +2873,17 @@ mod tests {
         for j in (0..nz).step_by(37) {
             for i in (0..nx).step_by(37) {
                 let (ox, oz) = ((i as f64 * cw) as i64, (j as f64 * ch) as i64);
-                let (heights, tops, water) = g.lod_surface(ox, oz, 1, LodSampling::Exact);
+                let (heights, _, water, frozen) = g.lod_surface(ox, oz, 1, LodSampling::Exact);
                 for k in 0..heights.len() {
                     let (x, z) = (ox + (k % 32) as i64, oz + (k / 32) as i64);
                     let (s, w) = g.ground(x, z);
                     let top = wet_top(&w);
-                    if tops[k] == vox_core::registry::ICE {
-                        continue; // frozen: the ice is the top
+                    // Frozen water is water too (ADR-0027), ice at its top.
+                    if frozen[k] {
+                        assert_eq!(
+                            g.block_at(x, i64::from(water[k]), z),
+                            vox_core::registry::ICE
+                        );
                     }
                     let expect = if top > s.height {
                         top as i32
@@ -3203,7 +3238,7 @@ mod modflag_tests {
                     .iter()
                     .take(24)
                     .map(|&(cx, cz)| {
-                        let (h, _, _) =
+                        let (h, _, _, _) =
                             g.lod_surface(cx * 32, cz * 32, stride, LodSampling::Sparse);
                         h.iter()
                             .map(|&v| v as i64 as u64)

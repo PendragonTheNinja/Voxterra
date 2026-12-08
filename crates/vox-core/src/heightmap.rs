@@ -60,9 +60,10 @@ struct Column {
 
 /// The tops of one block column among its resident chunks
 /// ([`ColumnHeights::rescan`]). Two, because they answer different questions
-/// (ADR-0011): light stops at the highest OPAQUE block, the ground is the
-/// highest SOLID one — under an ocean, the seabed. `None`: no such block
-/// in any resident chunk of the column.
+/// (ADR-0011): full daylight stops at the highest block that dims the sky
+/// (`opaque` — an opaque block or a filter such as ice, ADR-0027), the
+/// ground is the highest SOLID one — under an ocean, the seabed. `None`: no
+/// such block in any resident chunk of the column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ColumnTops {
     pub opaque: Option<i64>,
@@ -183,7 +184,7 @@ impl ColumnHeights {
         'scan: for cy in layers {
             for y in (cy * S..(cy + 1) * S).rev() {
                 let block = world.get_block(WorldPos::new(x, y, z));
-                if tops.opaque.is_none() && registry.is_opaque(block) {
+                if tops.opaque.is_none() && registry.dims_sky(block) {
                     tops.opaque = Some(y);
                 }
                 if tops.solid.is_none() && registry.is_solid(block) {

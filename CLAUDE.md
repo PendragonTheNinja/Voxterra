@@ -125,6 +125,11 @@ crates: `vox-sim`, `vox-net`, `vox-client`, `vox-server`.
   lighting, the skylight heightmap and meshing ask it. `renders` is whether it
   has geometry. They coincide for every block until water, which is rendered
   but neither solid nor opaque; a site on the wrong one compiles and passes.
+  A fourth, `filter` (ADR-0027), is what a non-opaque block takes from
+  light passing into it — ice 3, clear blocks 0; the skylight heightmap
+  asks `dims_sky` (opaque or a filter), so above its top a column is 15
+  all the way down. Water and ice show no face to each other: sea ice is
+  one see-through surface, its top.
 - **Terrain output is versioned.** Any change to what the generator produces
   for a given seed and size must bump `vox_worldgen::GENERATOR_VERSION` and
   re-pin `terrain_fingerprint_is_pinned` in the same commit; worlds made by
@@ -312,10 +317,12 @@ The owner's ideas for all of them, and a proposed order, are recorded in
 - **Active milestone:** 16 — Tectonics & Bedrock
   (`docs/milestones/16-tectonics-and-bedrock.md`; design `docs/geology.md`).
   Tasks 1–2 (the framework, terrain placed by it) and 2b (polish) are
-  built. **Next (owner, 2026-12-07): translucent ice (task 2c — ADR
-  first: a partial-light rule, ice drawn translucent near and far, the
-  LOD keeping the seabed under sea ice), then tasks 3–6** (provinces and
-  ages, strata in the chunks, the surface over real rock, the walk).
+  built. **Task 2c, translucent ice, is built (2026-12-08, ADR-0027
+  proposed):** ice passes light dimmed (a `filter` of 3), is drawn
+  translucent near and far, and the far view keeps the seabed under
+  frozen water; no generator change. **Next (owner, 2026-12-07): tasks
+  3–6** (provinces and ages, strata in the chunks, the surface over real
+  rock, the walk).
   No low-end machine exists yet — M12's spec says how to judge low-end
   performance by proxy.
 - **Last completed milestone:** 15 — Landforms by Climate (2026-12-07);
@@ -343,7 +350,7 @@ The owner's ideas for all of them, and a proposed order, are recorded in
   rivers as ribbons, reservoirs with the water simulation.
 - **Starting a new session:** clone fresh, confirm `git log` matches the
   commits the checklist names as done, run the headless tests (expect
-  vox-core 306, vox-mesh 73, vox-worldgen 130, vox-render 21, vox-app 19
+  vox-core 310, vox-mesh 74, vox-worldgen 131, vox-render 21, vox-app 20
   passing (288, 72 and 11 before the 2026-11 audit; worldgen was 81
   before the tectonic framework and 103 before M15's landforms), plus the ignored
   `every_biome_in_every_world` and `biome_survey`, run in release), then

@@ -143,10 +143,9 @@ fn fs_transparent(in: VsOut) -> @location(0) vec4<f32> {
     let to_eye = normalize(sky.cam_scale.xyz - in.world_rel);
     let grazing = pow(1.0 - abs(dot(normal, to_eye)), 5.0);
     let c = vec4<f32>(lit(in, tex.rgb), mix(tex.a, 1.0, grazing));
-    // Only a still surface looks down into water: a waterfall's sheet
-    // stands in front of a cliff, not over a bed.
-    if (in.layer == WATER_LAYER && abs(normal.y) > 0.5) {
-        return absorbed(c, water_depth(in.clip_position, in.world_rel));
+    if (looks_into_water(in.layer, normal)) {
+        let depth = water_depth(in.clip_position, in.world_rel);
+        return seen_into_water(c, in.layer, depth, to_eye.y > 0.0);
     }
     return c;
 }

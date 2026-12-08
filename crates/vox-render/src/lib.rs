@@ -2381,11 +2381,11 @@ fn tile_pixels(layer: u32, tile: u32) -> Vec<u8> {
         r::L_PEAT => ([62, 46, 32], Grain::Clumped(14)),
         _ => ([255, 0, 255], Grain::Fine(0)), // magenta = missing
     };
-    // Only water is see-through.
-    let alpha = if layer == r::L_WATER {
-        WATER_ALPHA
-    } else {
-        255
+    // Only water and ice are see-through (ADR-0027).
+    let alpha = match layer {
+        r::L_WATER => WATER_ALPHA,
+        r::L_ICE => ICE_ALPHA,
+        _ => 255,
     };
     // Cheap deterministic hash of a texel (or a clump, or a row) in -1..1.
     let hash = |x: u32, y: u32| {
@@ -2418,6 +2418,10 @@ fn tile_pixels(layer: u32, tile: u32) -> Vec<u8> {
 /// shows through at every depth — one surface, one blend, near and far.
 const WATER_RGB: [u8; 3] = [52, 96, 158];
 const WATER_ALPHA: u8 = 150;
+
+/// Ice's opacity (ADR-0027): a sheet you can see the water and the bed
+/// through, but less clear than the water itself.
+const ICE_ALPHA: u8 = 190;
 
 /// Columns either side of the centre the full-res mask covers: as far as any
 /// chunk can be resident, unload band included — the band is exactly where a
@@ -2845,19 +2849,21 @@ mod tests {
         }
     }
 
-    /// Only water is see-through: every other layer is drawn in an opaque
-    /// pass, where a translucent texel would show the clear colour.
+    /// Only water and ice are see-through (ADR-0027): every other layer is
+    /// drawn in an opaque pass, where a translucent texel would show the
+    /// clear colour. Ice is less clear than water.
     #[test]
-    fn only_water_is_translucent() {
-        use vox_core::registry::{DEFAULT_LAYER_COUNT, L_WATER};
+    fn only_water_and_ice_are_translucent() {
+        use vox_core::registry::{DEFAULT_LAYER_COUNT, L_ICE, L_WATER};
         for layer in 0..DEFAULT_LAYER_COUNT {
             let alpha = tile_pixels(layer, 4)[3];
-            if layer == L_WATER {
-                assert!(alpha < 255, "water is opaque");
+            if layer == L_WATER || layer == L_ICE {
+                assert!(alpha < 255, "layer {layer} is opaque");
             } else {
                 assert_eq!(alpha, 255, "layer {layer} is translucent");
             }
         }
+        assert!(tile_pixels(L_ICE, 4)[3] > tile_pixels(L_WATER, 4)[3]);
     }
 
     // ---- Full-resolution column mask (M10 A1) ----
@@ -3108,7 +3114,24 @@ mod tests {
         for (name, src) in [("shader.wgsl", TERRAIN_SHADER), ("lod.wgsl", LOD_SHADER)] {
             assert_eq!(src.matches("fn water_sample(").count(), 1, "{name}");
             assert_eq!(src.matches("water_sample(in.layer").count(), 1, "{name}");
+            // Ice's top absorbs by the water under it, near and far alike
+            // (ADR-0027): it is the only surface drawn over frozen water.
+            assert_eq!(src.matches("fn looks_into_water(").count(), 1, "{name}");
+            assert_eq!(
+                src.matches("looks_into_water(in.layer").count(),
+                1,
+                "{name}"
+            );
+            assert_eq!(
+                src.matches("seen_into_water(c, in.layer").count(),
+                1,
+                "{name}"
+            );
         }
+        assert!(shader.contains(&format!(
+            "const ICE_LAYER: u32 = {}u;",
+            vox_core::registry::L_ICE
+        )));
     }
 
     /// The flow map's texels decode, as flow.wgsl decodes them, to the
