@@ -254,6 +254,29 @@ pub const ANDESITE: BlockId = BlockId(54);
 pub const TILL: BlockId = BlockId(55);
 pub const LOESS: BlockId = BlockId(56);
 pub const PLASTIC_ROCK: BlockId = BlockId(57);
+// --- Milestone 17's rocks (ADR-0029): heat and pressure, volcanoes, hot
+// springs. ---
+pub const PHYLLITE: BlockId = BlockId(58);
+pub const MIGMATITE: BlockId = BlockId(59);
+pub const AMPHIBOLITE: BlockId = BlockId(60);
+pub const BLUESCHIST: BlockId = BlockId(61);
+pub const ECLOGITE: BlockId = BlockId(62);
+pub const HORNFELS: BlockId = BlockId(63);
+pub const GRANODIORITE: BlockId = BlockId(64);
+pub const DIORITE: BlockId = BlockId(65);
+pub const PEGMATITE: BlockId = BlockId(66);
+pub const DOLERITE: BlockId = BlockId(67);
+pub const DACITE: BlockId = BlockId(68);
+pub const RHYOLITE: BlockId = BlockId(69);
+pub const OBSIDIAN: BlockId = BlockId(70);
+pub const TUFF: BlockId = BlockId(71);
+pub const PUMICE: BlockId = BlockId(72);
+pub const SCORIA: BlockId = BlockId(73);
+pub const VOLCANIC_ASH: BlockId = BlockId(74);
+pub const BLACK_SAND: BlockId = BlockId(75);
+pub const TRAVERTINE: BlockId = BlockId(76);
+pub const SINTER: BlockId = BlockId(77);
+pub const SULPHUR: BlockId = BlockId(78);
 
 // --- Texture-array layer assignment (one layer per distinct tile). Used by
 // the texture pipeline in task 2; declared here so the registry is the
@@ -318,10 +341,31 @@ pub const L_ANDESITE: u32 = 54;
 pub const L_TILL: u32 = 55;
 pub const L_LOESS: u32 = 56;
 pub const L_PLASTIC_ROCK: u32 = 57;
+pub const L_PHYLLITE: u32 = 58;
+pub const L_MIGMATITE: u32 = 59;
+pub const L_AMPHIBOLITE: u32 = 60;
+pub const L_BLUESCHIST: u32 = 61;
+pub const L_ECLOGITE: u32 = 62;
+pub const L_HORNFELS: u32 = 63;
+pub const L_GRANODIORITE: u32 = 64;
+pub const L_DIORITE: u32 = 65;
+pub const L_PEGMATITE: u32 = 66;
+pub const L_DOLERITE: u32 = 67;
+pub const L_DACITE: u32 = 68;
+pub const L_RHYOLITE: u32 = 69;
+pub const L_OBSIDIAN: u32 = 70;
+pub const L_TUFF: u32 = 71;
+pub const L_PUMICE: u32 = 72;
+pub const L_SCORIA: u32 = 73;
+pub const L_VOLCANIC_ASH: u32 = 74;
+pub const L_BLACK_SAND: u32 = 75;
+pub const L_TRAVERTINE: u32 = 76;
+pub const L_SINTER: u32 = 77;
+pub const L_SULPHUR: u32 = 78;
 /// Number of texture-array layers the default registry references. The
 /// renderer builds exactly this many, so a new layer is one change here and
 /// one tile in `vox-render`'s `tile_pixels`.
-pub const DEFAULT_LAYER_COUNT: u32 = 58;
+pub const DEFAULT_LAYER_COUNT: u32 = 79;
 
 /// Block-light level emitted by the lamp block.
 pub const LAMP_EMISSION: u8 = 14;
@@ -443,6 +487,47 @@ const M16_ROCKS: [(&str, &str, u32, [f32; 3]); 32] = [
     ),
 ];
 
+/// The rocks of milestone 17 (ADR-0029), in id order from 58: key, name,
+/// layer and colour. Opaque, solid cubes.
+const M17_ROCKS: [(&str, &str, u32, [f32; 3]); 21] = [
+    ("phyllite", "phyllite", L_PHYLLITE, [0.42, 0.44, 0.42]),
+    ("migmatite", "migmatite", L_MIGMATITE, [0.60, 0.55, 0.54]),
+    (
+        "amphibolite",
+        "amphibolite",
+        L_AMPHIBOLITE,
+        [0.21, 0.25, 0.22],
+    ),
+    ("blueschist", "blueschist", L_BLUESCHIST, [0.31, 0.37, 0.48]),
+    ("eclogite", "eclogite", L_ECLOGITE, [0.38, 0.45, 0.32]),
+    ("hornfels", "hornfels", L_HORNFELS, [0.23, 0.22, 0.23]),
+    (
+        "granodiorite",
+        "granodiorite",
+        L_GRANODIORITE,
+        [0.66, 0.64, 0.62],
+    ),
+    ("diorite", "diorite", L_DIORITE, [0.52, 0.52, 0.52]),
+    ("pegmatite", "pegmatite", L_PEGMATITE, [0.87, 0.79, 0.73]),
+    ("dolerite", "dolerite", L_DOLERITE, [0.26, 0.28, 0.28]),
+    ("dacite", "dacite", L_DACITE, [0.62, 0.60, 0.58]),
+    ("rhyolite", "rhyolite", L_RHYOLITE, [0.78, 0.66, 0.62]),
+    ("obsidian", "obsidian", L_OBSIDIAN, [0.08, 0.07, 0.10]),
+    ("tuff", "tuff", L_TUFF, [0.76, 0.70, 0.58]),
+    ("pumice", "pumice", L_PUMICE, [0.85, 0.84, 0.80]),
+    ("scoria", "scoria", L_SCORIA, [0.40, 0.18, 0.14]),
+    (
+        "volcanic_ash",
+        "volcanic ash",
+        L_VOLCANIC_ASH,
+        [0.45, 0.44, 0.43],
+    ),
+    ("black_sand", "black sand", L_BLACK_SAND, [0.20, 0.20, 0.21]),
+    ("travertine", "travertine", L_TRAVERTINE, [0.86, 0.80, 0.66]),
+    ("sinter", "siliceous sinter", L_SINTER, [0.88, 0.87, 0.83]),
+    ("sulphur", "sulphur", L_SULPHUR, [0.90, 0.82, 0.25]),
+];
+
 /// Keys that blocks used to have: `(old, current)`. A world saved under the
 /// old key loads as the current block (ADR-0024). A block is never removed
 /// from the game without an entry here naming what replaces it.
@@ -458,7 +543,8 @@ impl BlockRegistry {
     /// Build the default starter registry. Indices are dense and match the
     /// `BlockId` numeric values, so lookup is O(1) indexing.
     pub fn default_set() -> Self {
-        // Order MUST match the BlockId values (0..=25); M16_ROCKS follow.
+        // Order MUST match the BlockId values (0..=25); M16_ROCKS and
+        // M17_ROCKS follow.
         let types = vec![
             BlockType::air(),                                         // 0 AIR
             BlockType::uniform("stone", L_STONE, [0.55, 0.55, 0.58]), // 1
@@ -500,7 +586,7 @@ impl BlockRegistry {
         for (t, key) in types.iter_mut().zip(M14_BLOCK_KEYS) {
             t.key = key;
         }
-        for (key, name, layer, color) in M16_ROCKS {
+        for (key, name, layer, color) in M16_ROCKS.into_iter().chain(M17_ROCKS) {
             types.push(BlockType {
                 key,
                 ..BlockType::uniform(name, layer, color)
@@ -709,11 +795,11 @@ mod tests {
         assert_eq!(reg.get(SALT).name, "salt");
         assert_eq!(reg.get(RIVER_GRAVEL).name, "river gravel");
         assert_eq!(reg.get(PEAT).name, "peat");
-        assert_eq!(reg.len(), 26 + M16_ROCKS.len());
+        assert_eq!(reg.len(), 26 + M16_ROCKS.len() + M17_ROCKS.len());
         // Every natural surface is an opaque solid cube (ADR-0011's three
         // properties) but ice, which is solid and translucent (ADR-0027):
         // walked on, unlike water, and passing light dimmed.
-        for id in (9..=25).chain(26..26 + M16_ROCKS.len() as u16) {
+        for id in (9..=25).chain(26..(26 + M16_ROCKS.len() + M17_ROCKS.len()) as u16) {
             let b = BlockId(id);
             assert!(reg.is_solid(b) && reg.renders(b), "{id}");
             assert_eq!(reg.is_opaque(b), b != ICE, "{id}");
@@ -817,7 +903,7 @@ mod tests {
         assert!(!placeable.contains(&AIR));
         assert!(placeable.contains(&STONE));
         // stone..lamp, snow..mud (M13), silt..peat (M14), the rocks (M16)
-        assert_eq!(placeable.len(), 24 + M16_ROCKS.len());
+        assert_eq!(placeable.len(), 24 + M16_ROCKS.len() + M17_ROCKS.len());
     }
 
     #[test]

@@ -471,7 +471,14 @@ pub enum DrainageSource {
 ///   through, to a profile's depth under their foot; till under the topsoil
 ///   where the ice age's ice lay, loess on the grassland beyond it and at
 ///   the deserts' edges. The LOD's cliffs show their beds.
-pub const GENERATOR_VERSION: u32 = 27;
+///   28 — M17 task 1: metamorphism (ADR-0029 §2). A grade field rising
+///   toward each orogen's axis and with depth turns every unit older than
+///   its event into its protolith's rock at its zone: slate, phyllite,
+///   schist, gneiss, migmatite; quartzite, marble, greenstone,
+///   amphibolite; blueschist and eclogite in the high-pressure belt beside
+///   a suture. An orogen's core is a protolith passed through the field,
+///   not one rock; no molasse on a core.
+pub const GENERATOR_VERSION: u32 = 28;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -3524,7 +3531,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (27, 0x1866_6b28_b200_148d);
+        const PINNED: (u32, u64) = (28, 0x20d9_9ce7_0e02_4b60);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

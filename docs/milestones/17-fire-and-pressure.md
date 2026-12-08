@@ -122,7 +122,8 @@ or around any of this (milestone 20), or rock resistance in erosion
 1. **Metamorphism**: the grade field and facies series; the protolith of
    every crystalline unit; rocks by grade; the paired belts; the bedrock
    map's grade layer. New rocks: phyllite, migmatite, amphibolite,
-   blueschist, eclogite. One generator version.
+   blueschist, eclogite. One generator version. **Built 2026-12-08
+   (`GENERATOR_VERSION` 28)** — see *Task 1 as built*.
 2. **Intrusions**: plutons, their aureoles and pegmatite; dikes and
    sills; the cross-section shows them. New rocks: granodiorite, diorite,
    pegmatite, dolerite, hornfels. One generator version.
@@ -134,6 +135,64 @@ or around any of this (milestone 20), or rock resistance in erosion
 4. **Hot springs and fumaroles**: where, and their deposits. New blocks:
    travertine, sinter, sulphur. One generator version.
 5. **Every world, the gallery, the retrospective draft.**
+
+## Task 1 as built (2026-12-08)
+
+- **The blocks.** All 21 of the milestone's blocks went into the registry
+  at once (ids 58–78, `M17_ROCKS`, each with a key and a tile), so that
+  the later tasks change only the generator. Blocks not yet generated
+  are placeable, as every block is.
+- **Units record their history.** `Unit` gained `protolith` and `zone`;
+  `geology::metamorphic_rock(protolith, zone)` is ADR-0029's table, and
+  never runs backwards (`grade_of`: gneiss is not made into slate).
+- **The field.** Heat at the datum: 5.4 zone units on a collision's axis,
+  2.4 at the edge of its core, falling to 0 across the fold belt (to the
+  1.5 power); 4.4 on an old orogen's axis; 1.8 under an arc; a suture's
+  ophiolite strip capped at 1.6. Depth adds a zone per 300 blocks
+  (`Params::grade_depth`), faded in with the heat. Ocean floor is never
+  altered: it is younger than any orogen's event and outside the crust
+  it heated (the first run turned passive margins' oceanic peridotite to
+  serpentinite).
+- **Eligible rock:** older than the event; of its age only if it is the
+  event's deep-sea flysch, or laid down in the Dawn Age (which has
+  nothing older). So cover on an old orogen lies unaltered on its
+  schist, and post-tectonic granite cuts the zones.
+- **The paired belt:** a high-pressure strip from 0.8 of the ophiolite's
+  half-width to 600 blocks, on the side that went down, at Orean
+  collisions and Thalassian sutures. It turns mafic rock to blueschist,
+  and to eclogite from grade 4.5 (deep in the belt, so the rarer find).
+  None at older sutures: blueschist barely exists on Earth before
+  ~800 Ma, when the mantle ran hotter.
+- **The cores.** An orogen core's or old orogen's basement is now a
+  protolith band (mud, with sand, lime and lava along strike; more lava
+  in the high-pressure belt) passed through the field. Foreland molasse
+  no longer caps the core it was shed from: it came from the fold
+  weight's overlap with the core, and is now stripped as the core rises.
+- **Units:** `MAX_UNITS` 40, but the stack is built with M16's 28
+  (`BUILT_UNITS`), so ground no heat reaches is exactly as M16 laid it;
+  `Strata` holds 32 (`MAX_STRATA`). The most in four worlds: 33 units,
+  31 strata (`columns_fit_their_stores`) — tight for intrusions, which
+  task 2 must answer.
+- **Tests:** `metamorphism_has_a_geography` — grade never falls with
+  depth (16 697 altered units in four worlds), every metamorphic rock is
+  its protolith at its zone, nothing younger than its event, blueschist
+  and eclogite only in the belt and only from the Thalassian on, and the
+  mean zone at the surface falls away from a collision's line in every
+  500-block step: 2.96, 2.06, 1.12, 0.55, 0.20, 0.17, 0.00.
+  `beds_are_continuous` and `platforms_lie_on_their_basement_across_a_gap`
+  now read a bed split by an isograd as one bed.
+- **Instruments:** `geology_map` writes `grade-*.png` and lists the zones
+  at the surface on land: unaltered 90.5%, slate 2.7, phyllite 3.0,
+  schist 2.0, gneiss 0.7, migmatite 0.1, blueschist 1.0, eclogite <0.1.
+  Outcrop: sedimentary 73.5%, metamorphic 17.7, plutonic 4.1, volcanic
+  4.7. The readout names a metamorphic rock's zone and protolith
+  ("schist (Thalassian, schist zone, once shale)").
+- **Cost** (the container, release, best of five, each build twice; the
+  container is noisy, ±15% run to run): the column function 0.61 →
+  0.70 µs; surface chunks of a column 1.84 / 2.10 ms (v27) against
+  1.89 / 3.04 (v28); a stride-2 LOD node 3.30 / 3.29 against 3.40 /
+  5.36. The best runs agree within a few per cent; the owner's bench is
+  the measure.
 
 ## Non-goals
 

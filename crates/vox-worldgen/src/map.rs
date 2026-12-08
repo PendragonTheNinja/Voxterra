@@ -1465,7 +1465,7 @@ mod valley_closeups {
 mod geology_map {
     use super::tests::map_world;
     use super::write_png;
-    use crate::geology::{Province, RockClass, rock_class};
+    use crate::geology::{Province, RockClass, Zone, rock_class};
     use std::collections::BTreeMap;
     use vox_core::registry::BlockRegistry;
     use vox_core::{BlockId, SEA_LEVEL_BLOCKS};
@@ -1490,6 +1490,22 @@ mod geology_map {
         }
     }
 
+    /// The metamorphic zones as a geological map shows them: pale for
+    /// unaltered rock, warming through the Barrovian zones, blue for the
+    /// high-pressure belt.
+    pub(crate) fn zone_rgb(z: Zone) -> [u8; 3] {
+        match z {
+            Zone::Unaltered => [225, 222, 210],
+            Zone::Slate => [190, 210, 150],
+            Zone::Phyllite => [150, 190, 90],
+            Zone::Schist => [230, 180, 40],
+            Zone::Gneiss => [220, 100, 30],
+            Zone::Migmatite => [160, 20, 30],
+            Zone::Blueschist => [60, 90, 200],
+            Zone::Eclogite => [30, 140, 120],
+        }
+    }
+
     pub(crate) fn rock_rgb(reg: &BlockRegistry, rock: BlockId) -> [u8; 3] {
         reg.color(rock).map(|c| (c * 255.0).round() as u8)
     }
@@ -1504,6 +1520,8 @@ mod geology_map {
         let n = px as usize;
         let mut prov = vec![0u8; n * n * 3];
         let mut rock = vec![0u8; n * n * 3];
+        let mut grade = vec![0u8; n * n * 3];
+        let mut zones: BTreeMap<Zone, u32> = BTreeMap::new();
         let mut provinces: BTreeMap<Province, u32> = BTreeMap::new();
         let mut outcrop: BTreeMap<&'static str, u32> = BTreeMap::new();
         let mut classes: BTreeMap<String, u32> = BTreeMap::new();
@@ -1525,6 +1543,11 @@ mod geology_map {
                 };
                 prov[k..k + 3].copy_from_slice(&shade(province_rgb(units.province)));
                 rock[k..k + 3].copy_from_slice(&shade(rock_rgb(&reg, at)));
+                let zone = units.at(h).zone;
+                grade[k..k + 3].copy_from_slice(&shade(zone_rgb(zone)));
+                if land {
+                    *zones.entry(zone).or_default() += 1;
+                }
                 *provinces.entry(units.province).or_default() += 1;
                 if land {
                     *outcrop.entry(reg.get(at).name).or_default() += 1;
@@ -1553,6 +1576,14 @@ mod geology_map {
         println!("outcrop on land, by rock:");
         for (name, v) in rocks {
             println!("  {name:<26} {:5.1}%", 100.0 * v as f64 / land as f64);
+        }
+        println!("metamorphic zone at the surface, on land:");
+        for (z, v) in &zones {
+            println!(
+                "  {:<16} {:5.1}%",
+                z.name(),
+                100.0 * *v as f64 / land as f64
+            );
         }
         let _ = RockClass::Other;
         let t = g.tectonics();
@@ -1585,7 +1616,7 @@ mod geology_map {
                 100.0 * *c as f64 / crat.max(1) as f64
             );
         }
-        for (name, img) in [("provinces", &prov), ("bedrock", &rock)] {
+        for (name, img) in [("provinces", &prov), ("bedrock", &rock), ("grade", &grade)] {
             let path = dir.join(format!("{name}-{:x}-{}.png", g.seed(), shape.size_x()));
             write_png(&path, px, px, img).unwrap();
             println!("wrote {}", path.display());

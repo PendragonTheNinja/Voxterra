@@ -128,16 +128,178 @@ pub enum Env {
     Deep,
 }
 
-/// One unit of a column: what it is, when and where it was made.
+/// One unit of a column: what it is, when and where it was made, and what
+/// heat and pressure have made of it since (ADR-0029 §2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unit {
     pub rock: BlockId,
     pub age: Age,
     pub env: Env,
+    /// The rock it was laid down or crystallised as: `rock` unless it has
+    /// been metamorphosed.
+    pub protolith: BlockId,
+    pub zone: Zone,
 }
 
-/// The most units a column holds, the floor included.
-pub const MAX_UNITS: usize = 28;
+/// A metamorphic zone (ADR-0029 §2): the Barrovian series, by rising
+/// temperature, and the high-pressure, low-temperature series of a
+/// subduction zone beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Zone {
+    Unaltered,
+    Slate,
+    Phyllite,
+    Schist,
+    Gneiss,
+    Migmatite,
+    Blueschist,
+    Eclogite,
+}
+
+impl Zone {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Unaltered => "unaltered",
+            Self::Slate => "slate zone",
+            Self::Phyllite => "phyllite zone",
+            Self::Schist => "schist zone",
+            Self::Gneiss => "gneiss zone",
+            Self::Migmatite => "migmatite zone",
+            Self::Blueschist => "blueschist zone",
+            Self::Eclogite => "eclogite zone",
+        }
+    }
+
+    /// The Barrovian zone for a grade `t` (zone units, ADR-0029 §2).
+    fn of(t: f32) -> Self {
+        match t {
+            t if t < 1.0 => Self::Unaltered,
+            t if t < 2.0 => Self::Slate,
+            t if t < 3.0 => Self::Phyllite,
+            t if t < 4.0 => Self::Schist,
+            t if t < 5.0 => Self::Gneiss,
+            _ => Self::Migmatite,
+        }
+    }
+
+    /// Rank in its own series, for the order with depth: the
+    /// high-pressure zones rank with the Barrovian zones they replace.
+    pub fn rank(self) -> u8 {
+        match self {
+            Self::Unaltered => 0,
+            Self::Slate => 1,
+            Self::Phyllite => 2,
+            Self::Schist | Self::Blueschist => 3,
+            Self::Gneiss | Self::Eclogite => 4,
+            Self::Migmatite => 5,
+        }
+    }
+}
+
+/// What a rock was before metamorphism, as far as what it becomes goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protolith {
+    /// Mud: shale, siltstone, and the rocks mud becomes.
+    Pelite,
+    /// Sand and silica: sandstone, conglomerate, chert, quartzite.
+    Psammite,
+    /// Lime: limestone, dolostone, chalk, marble.
+    Carbonate,
+    /// Basalt and its kin.
+    Mafic,
+    /// The mantle's rock.
+    Ultramafic,
+    /// Granite and its kin.
+    Felsic,
+    /// Left as it is: salt, coal, banded iron, ice-age deposits.
+    Inert,
+}
+
+pub fn protolith_class(rock: BlockId) -> Protolith {
+    match rock {
+        r::SHALE
+        | r::FOSSIL_SHALE
+        | r::SILTSTONE
+        | r::SLATE
+        | r::PHYLLITE
+        | r::SCHIST
+        | r::GNEISS
+        | r::MIGMATITE
+        | r::HORNFELS => Protolith::Pelite,
+        r::SANDSTONE | r::RED_SANDSTONE | r::CONGLOMERATE | r::CHERT | r::QUARTZITE => {
+            Protolith::Psammite
+        }
+        r::LIMESTONE
+        | r::FOSSIL_LIMESTONE
+        | r::DOLOSTONE
+        | r::STROMATOLITE
+        | r::CHALK
+        | r::FOSSIL_CHALK
+        | r::MARBLE => Protolith::Carbonate,
+        r::BASALT
+        | r::ANDESITE
+        | r::GABBRO
+        | r::GREENSTONE
+        | r::AMPHIBOLITE
+        | r::DOLERITE
+        | r::DIORITE
+        | r::BLUESCHIST
+        | r::ECLOGITE => Protolith::Mafic,
+        r::PERIDOTITE | r::SERPENTINITE => Protolith::Ultramafic,
+        r::GRANITE | r::GRANODIORITE | r::PEGMATITE => Protolith::Felsic,
+        _ => Protolith::Inert,
+    }
+}
+
+/// The rock a protolith becomes in a zone (ADR-0029 §2's table); `None`
+/// where it stays as it is.
+pub fn metamorphic_rock(protolith: BlockId, zone: Zone) -> Option<BlockId> {
+    use Zone as Z;
+    let rock = match (protolith_class(protolith), zone) {
+        (_, Z::Unaltered) | (Protolith::Inert, _) => return None,
+        (Protolith::Pelite, Z::Slate) => r::SLATE,
+        (Protolith::Pelite, Z::Phyllite) => r::PHYLLITE,
+        (Protolith::Pelite, Z::Schist | Z::Blueschist | Z::Eclogite) => r::SCHIST,
+        (Protolith::Pelite, Z::Gneiss) => r::GNEISS,
+        (Protolith::Pelite, Z::Migmatite) => r::MIGMATITE,
+        (Protolith::Psammite, Z::Slate) => return None,
+        (Protolith::Psammite, _) => r::QUARTZITE,
+        (Protolith::Carbonate, Z::Slate) => return None,
+        (Protolith::Carbonate, _) => r::MARBLE,
+        (Protolith::Mafic, Z::Slate | Z::Phyllite) => r::GREENSTONE,
+        (Protolith::Mafic, Z::Schist | Z::Gneiss | Z::Migmatite) => r::AMPHIBOLITE,
+        (Protolith::Mafic, Z::Blueschist) => r::BLUESCHIST,
+        (Protolith::Mafic, Z::Eclogite) => r::ECLOGITE,
+        (Protolith::Ultramafic, Z::Gneiss | Z::Migmatite) => return None,
+        (Protolith::Ultramafic, _) => r::SERPENTINITE,
+        (Protolith::Felsic, Z::Gneiss) => r::GNEISS,
+        (Protolith::Felsic, Z::Migmatite) => r::MIGMATITE,
+        (Protolith::Felsic, _) => return None,
+    };
+    // A rock already at or past this grade stays as it is: metamorphism
+    // does not run backwards (gneiss is not made into slate).
+    (zone.rank() > grade_of(protolith)).then_some(rock)
+}
+
+/// The grade a rock records, as a [`Zone::rank`]: 0 for rock never
+/// metamorphosed.
+pub fn grade_of(rock: BlockId) -> u8 {
+    match rock {
+        r::SLATE | r::GREENSTONE | r::SERPENTINITE => 1,
+        r::PHYLLITE | r::QUARTZITE | r::MARBLE | r::HORNFELS => 2,
+        r::SCHIST | r::AMPHIBOLITE | r::BLUESCHIST => 3,
+        r::GNEISS | r::ECLOGITE => 4,
+        r::MIGMATITE => 5,
+        _ => 0,
+    }
+}
+
+/// The most units a column holds, the floor included: M16's beds, split
+/// at isograds and by intrusions (ADR-0029 §7).
+pub const MAX_UNITS: usize = 40;
+/// The most units the stack is built with before heat edits it: M16's
+/// limit, so a column no heat reaches is as M16 laid it.
+const BUILT_UNITS: usize = 28;
 
 /// A column's units, youngest first: unit `i` fills the blocks above
 /// `bottom[i]` up to `bottom[i - 1]` (the first has no top: it continues
@@ -181,21 +343,29 @@ impl Units {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Strata {
     len: u8,
-    bottom: [i16; MAX_UNITS],
-    rock: [BlockId; MAX_UNITS],
+    bottom: [i16; MAX_STRATA],
+    rock: [BlockId; MAX_STRATA],
 }
+
+/// The most strata a column keeps: fewer than its units, since neighbours
+/// of one rock merge, and held for every cached column (`columns_fit_their_stores`).
+pub const MAX_STRATA: usize = 32;
 
 impl Strata {
     pub fn from_units(units: &Units) -> Self {
         let mut s = Strata {
             len: 0,
-            bottom: [i16::MIN; MAX_UNITS],
-            rock: [r::AIR; MAX_UNITS],
+            bottom: [i16::MIN; MAX_STRATA],
+            rock: [r::AIR; MAX_STRATA],
         };
-        for (bottom, unit) in units.iter() {
+        let last = units.len - 1;
+        for (k, (bottom, unit)) in units.iter().enumerate() {
             let b = bottom.clamp(i16::MIN as i64, i16::MAX as i64) as i16;
             let n = s.len as usize;
-            if n > 0 && s.rock[n - 1] == unit.rock {
+            // Out of room (never, at today's sizes): the stratum above runs
+            // on, keeping the last slot for the floor.
+            let full = n + 1 >= MAX_STRATA && k != last;
+            if n > 0 && (s.rock[n - 1] == unit.rock || full) {
                 s.bottom[n - 1] = b;
             } else {
                 s.bottom[n] = b;
@@ -307,6 +477,9 @@ pub struct Params {
     pub shield_below: f32,
     /// Above this sag noise, a platform sinks into a basin.
     pub basin_above: f32,
+    /// Blocks of depth per metamorphic zone below the datum (ADR-0029
+    /// §2): the geothermal gradient, ~100 °C a zone.
+    pub grade_depth: f32,
 }
 
 impl Default for Params {
@@ -316,6 +489,7 @@ impl Default for Params {
             floor_depth: (1_400.0, 1_000.0, 600.0),
             shield_below: 0.3,
             basin_above: 0.38,
+            grade_depth: 300.0,
         }
     }
 }
@@ -351,6 +525,22 @@ const MARGIN_REACH: f32 = 2_600.0;
 const PLUME_RADIUS: f32 = 2_200.0;
 const TRACK_LENGTH: f32 = 16_000.0;
 const TRACK_HALF_WIDTH: f32 = 1_600.0;
+/// Regional grade (ADR-0029 §2), zone units at the datum: on a
+/// collision's axis, at the edge of its core, on an old orogen's axis
+/// and under an arc.
+const AXIS_HEAT: f32 = 5.4;
+const CORE_EDGE_HEAT: f32 = 2.4;
+const OLD_AXIS_HEAT: f32 = 4.4;
+const ARC_HEAT: f32 = 1.8;
+/// A suture's ophiolite is greenschist at most: obducted cold.
+const SUTURE_HEAT: f32 = 1.6;
+/// How far from a suture's line its high-pressure belt reaches.
+const HP_HALF_WIDTH: f32 = 600.0;
+/// The grade from which the high-pressure belt is eclogite: deep in it,
+/// so that eclogite is the rarer find, as on Earth.
+const ECLOGITE_FROM: f32 = 4.5;
+/// From this heat a column's grade rises with depth at the full rate.
+const HEAT_FULL: f32 = 1.0;
 /// Edges wander by this much, blocks, so provinces interfinger.
 const EDGE_JITTER: f32 = 300.0;
 /// An arc's lavas begin at this weight and are full at a half, where
@@ -447,6 +637,12 @@ struct Weights {
     basin: f32,
     plume: f32,
     track: f32,
+    /// Regional metamorphism's grade at the datum, zone units (ADR-0029
+    /// §2), and the age of the event that set it.
+    heat: f32,
+    event: Option<Age>,
+    /// The high-pressure belt beside a suture, `[0, 1]`.
+    hp: f32,
 }
 
 impl Geology {
@@ -596,6 +792,10 @@ impl Geology {
                         let set = ARC_SETBACK as f32 * bhw;
                         let arc = fade * band(over, set * 0.6, bhw);
                         w.arc = w.arc.max(arc);
+                        if ARC_HEAT * arc > w.heat {
+                            w.heat = ARC_HEAT * arc;
+                            w.event = Some(Age::Orean);
+                        }
                         let fl = fade * band(over, bhw * 0.9, bhw + FORELAND_REACH);
                         if fl > w.foreland {
                             w.foreland = fl;
@@ -617,6 +817,13 @@ impl Geology {
                             w.old = old;
                             w.old_age = Some(age);
                         }
+                        // Its grade, as a collision's, worn down to its
+                        // roots: the axis's gneiss at the surface.
+                        let heat = fade * OLD_AXIS_HEAT * (1.0 - far / width).max(0.0);
+                        if heat > w.heat {
+                            w.heat = heat;
+                            w.event = Some(age);
+                        }
                         if age > Age::Ferrian {
                             let near = 1.0 - smoothstep(0.0, SHIELD_EDGE, far);
                             w.old_ground = w.old_ground.min(1.0 - fade * near);
@@ -629,6 +836,10 @@ impl Geology {
                                 w.suture = strip;
                                 w.suture_old = true;
                                 w.suture_over = over;
+                            }
+                            if over < 0.0 {
+                                let hp = fade * band(far, SUTURE_HALF_WIDTH * 0.8, HP_HALF_WIDTH);
+                                w.hp = w.hp.max(hp);
                             }
                         }
                     }
@@ -785,7 +996,9 @@ impl Geology {
                 b.put(unit(r::CONGLOMERATE, Age::Orean, Env::River), a * 25.0);
             }
             // A foreland: molasse over flysch, thickening toward the range.
-            let fl = w.foreland.max(w.fold * 0.6);
+            // Shed off the range into the basin beside it: none on the
+            // core it came from (stripped as the core rises, as cover is).
+            let fl = w.foreland.max(w.fold * 0.6) * (1.0 - smoothstep(ARC_ONSET, 0.5, w.core));
             if fl > 0.0 {
                 let a = fl * (0.4 + 1.6 * w.foreland_near.max(w.fold)) * scale;
                 b.put(unit(r::CONGLOMERATE, Age::Orean, Env::River), a * 15.0);
@@ -903,7 +1116,9 @@ impl Geology {
             _ => usual,
         };
         b.floor(lowest - depth);
-        b.finish(province)
+        let mut units = b.finish(province);
+        metamorphose(&mut units, w, self.params.grade_depth);
+        units
     }
 
     /// The crystalline rock under a continent's cover (§6): by province,
@@ -942,43 +1157,29 @@ impl Geology {
             if granite > 0.55 {
                 return unit(r::GRANITE, Age::Orean, Env::Crystalline);
             }
-            let rock = if w.grade > 0.6 {
-                r::GNEISS
-            } else if w.grade > 0.3 {
-                r::SCHIST
-            } else {
-                r::SLATE
-            };
-            // Bands of other protoliths, along strike.
+            // The margin crushed in the collision, before its grade
+            // (ADR-0029 §2): mud, with sand, lime and lava in bands along
+            // strike — more lava beside the suture, where ocean floor
+            // went down with it.
             let p = wave(w.core_over / 110.0 + band);
-            let rock = if p > 0.8 {
-                r::MARBLE
-            } else if p < -0.85 {
-                r::QUARTZITE
-            } else {
-                rock
-            };
-            return unit(rock, Age::Orean, Env::Crystalline);
+            let age = age
+                .unwrap_or(Age::Eoan)
+                .min(Age::Thalassian)
+                .min(age_before(w.event.unwrap_or(Age::Orean)));
+            return protolith_band(p, w.hp > 0.5, age);
         }
         if w.arc > 0.5 {
             // The arc's root: its batholith.
             return unit(r::GRANITE, Age::Orean, Env::Crystalline);
         }
         if w.old > 0.5 {
-            let age = w.old_age.unwrap_or(Age::Thalassian);
+            let event = w.old_age.unwrap_or(Age::Thalassian);
             if granite > 0.5 {
-                return unit(r::GRANITE, age, Env::Crystalline);
+                return unit(r::GRANITE, event, Env::Crystalline);
             }
-            let rock = if band > 0.45 {
-                r::QUARTZITE
-            } else if band > 0.0 {
-                r::SCHIST
-            } else if w.old > 0.85 {
-                r::GNEISS
-            } else {
-                r::SLATE
-            };
-            return unit(rock, age, Env::Crystalline);
+            // As a core's, laid down before the orogeny that buried it.
+            let p = wave(w.suture_over.max(-w.suture_over) / 140.0 + band);
+            return protolith_band(p, w.hp > 0.5, age_before(event));
         }
         let age = if craton {
             Age::Eoan
@@ -1020,6 +1221,138 @@ impl Geology {
     }
 }
 
+/// An orogen's protolith in a band along strike, by `p` in `[-1, 1]`
+/// (ADR-0029 §2): carbonate, sand, lava (wider in a high-pressure belt),
+/// mud the rest.
+fn protolith_band(p: f32, hp: bool, age: Age) -> Unit {
+    if p > 0.8 {
+        unit(r::LIMESTONE, age, Env::Shelf)
+    } else if p < -0.85 {
+        unit(r::SANDSTONE, age, Env::Shelf)
+    } else if (0.25..0.5).contains(&p) || (hp && p > -0.3) {
+        unit(r::BASALT, age, Env::OceanCrust)
+    } else {
+        unit(r::SHALE, age, Env::Shelf)
+    }
+}
+
+/// The age before `age`, the Eoan before itself.
+fn age_before(age: Age) -> Age {
+    match age {
+        Age::Eoan | Age::Ferrian => Age::Eoan,
+        Age::Thalassian => Age::Ferrian,
+        Age::Rhexian => Age::Thalassian,
+        Age::Orean => Age::Rhexian,
+        Age::Nivean => Age::Orean,
+    }
+}
+
+/// Regional metamorphism (ADR-0029 §2): every unit older than the event
+/// (and the event's own flysch, and the basement) takes the zone its
+/// grade puts it in, split where an isograd crosses it.
+fn metamorphose(units: &mut Units, w: &Weights, grade_depth: f32) {
+    // Ocean floor is younger than any event an orogen's heat records, and
+    // lies outside the crust it heated.
+    let Some(event) = w.event.filter(|_| w.continental) else {
+        return;
+    };
+    let heat = if w.suture > 0.5 {
+        w.heat.min(SUTURE_HEAT)
+    } else {
+        w.heat
+    };
+    let gain = smoothstep(0.0, HEAT_FULL, heat) / grade_depth;
+    if gain <= 0.0 {
+        return;
+    }
+    let datum = units.datum as f32;
+    // Blueschist needs a cold slab: none from an event before the
+    // Thalassian (Earth's are younger than ~800 Ma).
+    let hp = w.hp > 0.5 && event >= Age::Thalassian;
+    let grade = |y: f32| heat + (datum - y).max(0.0) * gain;
+    let n = units.len;
+    let mut unit_out = [units.unit[0]; MAX_UNITS];
+    let mut bottom_out = [i64::MIN; MAX_UNITS];
+    let mut len = 0usize;
+    let mut push = |u: Unit, bottom: i64, len: &mut usize, piece: bool| {
+        // Pieces of one bed that came out the same are one unit; beds
+        // that were two stay two.
+        if piece && *len > 0 && unit_out[*len - 1] == u {
+            bottom_out[*len - 1] = bottom;
+        } else {
+            unit_out[*len] = u;
+            bottom_out[*len] = bottom;
+            *len += 1;
+        }
+    };
+    for i in 0..n {
+        let u = units.unit[i];
+        let lo = units.bottom[i];
+        let hi = if i == 0 {
+            i64::MAX
+        } else {
+            units.bottom[i - 1]
+        };
+        // Older than the event; or of its own age, its flysch, or (in the
+        // Dawn Age, which has nothing older) its laid-down rock.
+        let eligible = i + 1 < n
+            && (u.age < event
+                || (u.age == event
+                    && (u.env == Env::DeepSea
+                        || (event == Age::Eoan && u.env != Env::Crystalline))));
+        if !eligible {
+            push(u, lo, &mut len, false);
+            continue;
+        }
+        // Room for this unit's pieces, leaving one slot for each unit
+        // still to come.
+        let room = MAX_UNITS - len - (n - i - 1);
+        let mut upper = hi;
+        let mut pieces = 0;
+        for k in 1..=6 {
+            let bottom = if k == 6 {
+                lo
+            } else {
+                let t = k as f32;
+                if t <= heat {
+                    continue;
+                }
+                let y = (datum - (t - heat) / gain).round() as i64;
+                if y <= lo || y >= upper || pieces + 2 > room {
+                    continue;
+                }
+                y
+            };
+            let sample = if upper == i64::MAX {
+                (bottom as f32 + 0.5).max(datum)
+            } else {
+                upper as f32 - 0.5
+            };
+            let t = grade(sample);
+            let mut zone = Zone::of(t);
+            if hp && zone != Zone::Unaltered {
+                zone = if t >= ECLOGITE_FROM {
+                    Zone::Eclogite
+                } else {
+                    Zone::Blueschist
+                };
+            }
+            // The zone is the grade the unit reached, whether or not its
+            // rock shows it (sandstone in the slate zone is sandstone).
+            let piece = match metamorphic_rock(u.protolith, zone) {
+                Some(rock) => Unit { rock, zone, ..u },
+                None => Unit { zone, ..u },
+            };
+            push(piece, bottom, &mut len, pieces > 0);
+            pieces += 1;
+            upper = bottom;
+        }
+    }
+    units.unit = unit_out;
+    units.bottom = bottom_out;
+    units.len = len;
+}
+
 /// What survives of anything a weight's rise strips: all of it at 0,
 /// none from a half — where that weight's province begins.
 fn gone(v: f32) -> f32 {
@@ -1044,6 +1377,27 @@ fn compressional(w: &mut Weights, over: f32, fade: f32, strength: f32, lower: bo
     let far = over.abs();
     let bhw = BELT_HALF_WIDTH as f32 * strength.max(0.5);
     let core_hw = CORE_HALF_WIDTH * strength;
+    // Barrovian grade (ADR-0029 §2): highest on the axis, the edge of
+    // the core at the phyllite–schist boundary, falling to nothing across
+    // the fold belt.
+    let heat = if far < core_hw {
+        CORE_EDGE_HEAT + (AXIS_HEAT - CORE_EDGE_HEAT) * (1.0 - far / core_hw)
+    } else if far < bhw {
+        CORE_EDGE_HEAT * ((bhw - far) / (bhw - core_hw)).powf(1.5)
+    } else {
+        0.0
+    };
+    let heat = fade * heat * strength.min(1.0);
+    if heat > w.heat {
+        w.heat = heat;
+        w.event = Some(Age::Orean);
+    }
+    // The high-pressure belt: the slab's edge, beside the ophiolite on the
+    // side that went down.
+    if lower {
+        let hp = fade * band(far, SUTURE_HALF_WIDTH * 0.8, HP_HALF_WIDTH);
+        w.hp = w.hp.max(hp);
+    }
     let core = fade * (1.0 - smoothstep(core_hw * 0.75, core_hw, far));
     if core > w.core {
         w.core = core;
@@ -1142,7 +1496,7 @@ impl Builder {
     fn put(&mut self, unit: Unit, thick: f32) {
         // Two slots are kept: the basement's and the floor's.
         let room = if thick.is_finite() { 2 } else { 1 };
-        if thick.is_nan() || thick < 0.5 || self.units.len + room >= MAX_UNITS {
+        if thick.is_nan() || thick < 0.5 || self.units.len + room >= BUILT_UNITS {
             return;
         }
         let bottom = self.at - thick;
@@ -1188,7 +1542,13 @@ impl Builder {
 }
 
 fn unit(rock: BlockId, age: Age, env: Env) -> Unit {
-    Unit { rock, age, env }
+    Unit {
+        rock,
+        age,
+        env,
+        protolith: rock,
+        zone: Zone::Unaltered,
+    }
 }
 
 /// A unit as found: limestone, chalk, shale and coal of the Thalassian or
@@ -1209,7 +1569,11 @@ fn fossilise(seed: u64, u: Unit, salt: u64) -> Unit {
         r::DOLOSTONE if u.age == Age::Ferrian && roll => r::STROMATOLITE,
         rock => rock,
     };
-    Unit { rock, ..u }
+    Unit {
+        rock,
+        protolith: rock,
+        ..u
+    }
 }
 
 /// One continent's cover (§7, *Sequences*), youngest first, from a hash
@@ -1438,16 +1802,37 @@ pub fn rock_class(rock: BlockId) -> RockClass {
         | r::CHERT
         | r::BADLANDS_ORANGE
         | r::BADLANDS_RED
-        | r::BADLANDS_TAN => RockClass::Sedimentary,
+        | r::BADLANDS_TAN
+        | r::TRAVERTINE
+        | r::SINTER => RockClass::Sedimentary,
         r::GNEISS
         | r::SCHIST
         | r::SLATE
         | r::QUARTZITE
         | r::MARBLE
         | r::GREENSTONE
-        | r::SERPENTINITE => RockClass::Metamorphic,
-        r::GRANITE | r::GABBRO | r::PERIDOTITE => RockClass::Plutonic,
-        r::BASALT | r::ANDESITE => RockClass::Volcanic,
+        | r::SERPENTINITE
+        | r::PHYLLITE
+        | r::MIGMATITE
+        | r::AMPHIBOLITE
+        | r::BLUESCHIST
+        | r::ECLOGITE
+        | r::HORNFELS => RockClass::Metamorphic,
+        r::GRANITE
+        | r::GABBRO
+        | r::PERIDOTITE
+        | r::GRANODIORITE
+        | r::DIORITE
+        | r::PEGMATITE
+        | r::DOLERITE => RockClass::Plutonic,
+        r::BASALT
+        | r::ANDESITE
+        | r::DACITE
+        | r::RHYOLITE
+        | r::OBSIDIAN
+        | r::TUFF
+        | r::PUMICE
+        | r::SCORIA => RockClass::Volcanic,
         _ => RockClass::Other,
     }
 }
@@ -1476,11 +1861,121 @@ mod tests {
         (0..n).flat_map(move |j| (0..n).map(move |i| (i * step + 13, j * step + 29)))
     }
 
+    /// Whether unit `k` is a piece of a bed an isograd split: a neighbour
+    /// is the same bed (ADR-0029 §2).
+    fn split(u: &Units, k: usize) -> bool {
+        let same =
+            |a: Unit, b: Unit| a.protolith == b.protolith && a.age == b.age && a.env == b.env;
+        (k > 0 && same(u.unit[k - 1], u.unit[k]))
+            || (k + 1 < u.len && same(u.unit[k + 1], u.unit[k]))
+    }
+
     fn layered(u: &Unit) -> bool {
         u.env != Env::Deep
     }
 
     /// Superposition (§2): down any column, each unit is as old as the
+    /// Metamorphism has a geography (ADR-0029 §2, M17 criterion 3): in
+    /// every column grade never falls with depth; every metamorphic rock is
+    /// its protolith at its zone; nothing younger than the event is
+    /// altered; blueschist and eclogite only in a high-pressure belt; the
+    /// zones lie in order toward an orogen's axis.
+    #[test]
+    fn metamorphism_has_a_geography() {
+        let (mut altered, mut blue, mut eclogite) = (0u32, 0u32, 0u32);
+        // Mean zone at the datum, by distance from a collision's line.
+        let mut by_far = [(0.0f64, 0u32); 8];
+        for g in worlds() {
+            let geo = g.geology();
+            for (x, z) in grid(&g, 60) {
+                let units = g.units(x, z);
+                let w = geo.weights(g.elevation(), x, z);
+                let mut above = 0u8;
+                for (_, u) in units.iter() {
+                    if u.zone == Zone::Unaltered {
+                        continue;
+                    }
+                    altered += 1;
+                    let rank = u.zone.rank();
+                    assert!(
+                        rank >= above,
+                        "({x}, {z}): {:?} under rank {above}\n{units:?}",
+                        u.zone
+                    );
+                    above = rank;
+                    if u.rock != u.protolith {
+                        assert_eq!(
+                            metamorphic_rock(u.protolith, u.zone),
+                            Some(u.rock),
+                            "({x}, {z}) {u:?}"
+                        );
+                    }
+                    let event = w.event.expect("an altered unit has an event");
+                    assert!(u.age <= event, "({x}, {z}): {u:?} younger than {event:?}");
+                    if matches!(u.zone, Zone::Blueschist | Zone::Eclogite) {
+                        assert!(w.hp > 0.5, "({x}, {z}): {u:?} off the belt");
+                        assert!(event >= Age::Thalassian, "({x}, {z}): {event:?} blueschist");
+                    }
+                    blue += u32::from(u.rock == r::BLUESCHIST);
+                    eclogite += u32::from(u.rock == r::ECLOGITE);
+                }
+                if w.event == Some(Age::Orean) && w.continental && w.hp < 0.1 && w.suture < 0.1 {
+                    let far = if w.core > 0.5 {
+                        w.core_over.abs()
+                    } else {
+                        w.fold_over.abs()
+                    };
+                    if w.core > 0.5 || w.fold > 0.5 {
+                        let bin = ((far / 500.0) as usize).min(7);
+                        let ground = g.elevation().surface(x, z).height;
+                        let zone = units.at(ground.min(units.datum)).zone;
+                        by_far[bin].0 += f64::from(zone.rank());
+                        by_far[bin].1 += 1;
+                    }
+                }
+            }
+        }
+        println!("{altered} altered units, {blue} blueschist, {eclogite} eclogite");
+        assert!(altered > 1_000 && blue > 0 && eclogite > 0);
+        let means: Vec<f64> = by_far
+            .iter()
+            .filter(|(_, n)| *n >= 8)
+            .map(|(s, n)| s / f64::from(*n))
+            .collect();
+        println!("zone rank at the datum, by 500 blocks from the line: {means:.2?}");
+        assert!(means.len() >= 4, "{means:?}");
+        assert!(
+            means.windows(2).all(|p| p[1] <= p[0] + 0.15),
+            "zones not in order toward the axis: {means:.2?}"
+        );
+        // Schist and gneiss exposed beside the axis (the line itself is the
+        // suture's strip, left out above); nothing at the belt's edge.
+        assert!(
+            means[0] >= 2.7 && *means.last().unwrap() <= 0.5,
+            "{means:.2?}"
+        );
+    }
+
+    /// A column fits its stores: the units, with room to spare, and the
+    /// strata the chunk generator caches.
+    #[test]
+    fn columns_fit_their_stores() {
+        let (mut most, mut most_strata) = (0usize, 0usize);
+        for g in worlds() {
+            for (x, z) in grid(&g, 60) {
+                let units = g.units(x, z);
+                most = most.max(units.len);
+                most_strata = most_strata.max(Strata::from_units(&units).len as usize);
+            }
+        }
+        println!("most units {most}, most strata {most_strata}");
+        assert!(most < MAX_UNITS - 2, "{most} units of {MAX_UNITS}");
+        assert!(
+            most_strata < MAX_STRATA,
+            "{most_strata} strata of {MAX_STRATA}"
+        );
+    }
+
     /// one above it or older.
     #[test]
     fn ages_never_increase_downward() {
@@ -1644,7 +2139,12 @@ mod tests {
                     if k == 0 {
                         continue; // the top bed runs up to the ground
                     }
-                    let sheet = !matches!(u.env, Env::Crystalline | Env::Volcanic | Env::Deep);
+                    // Beds as laid down: an isograd cuts across them
+                    // (ADR-0029 §2), so a metamorphosed piece is not a sheet.
+                    let sheet = !matches!(u.env, Env::Crystalline | Env::Volcanic | Env::Deep)
+                        && u.zone == Zone::Unaltered
+                        && !split(&a, k)
+                        && !split(&b, k);
                     if !sheet || a.bottom[k] == i64::MIN || b.bottom[k] == i64::MIN {
                         continue;
                     }
@@ -1720,7 +2220,11 @@ mod tests {
         for g in worlds() {
             for (x, z) in grid(&g, 40) {
                 let units = g.units(x, z);
-                let layers: Vec<Unit> = units.iter().map(|(_, u)| u).filter(layered).collect();
+                let mut layers: Vec<Unit> = units.iter().map(|(_, u)| u).filter(layered).collect();
+                // One rock split by isograds is one unit (ADR-0029 §2).
+                layers.dedup_by(|b, a| {
+                    a.protolith == b.protolith && a.age == b.age && a.env == b.env
+                });
                 // The basement is the last unit above the floor, whatever
                 // it is (a greenstone belt's banded iron was laid in a sea).
                 let basement = layers.len().checked_sub(1);
@@ -1739,8 +2243,15 @@ mod tests {
                         assert!(under.age <= over.age, "({x}, {z})");
                     }
                     Province::Shield => {
-                        // The basement is the last unit above the floor.
-                        let cover = units.len - 2;
+                        // The basement is the last unit above the floor,
+                        // with the pieces isograds split from it.
+                        let mut cover = units.len - 2;
+                        while cover > 0 && split(&units, cover - 1) && {
+                            let (a, b) = (units.unit[cover - 1], units.unit[cover]);
+                            a.protolith == b.protolith && a.age == b.age
+                        } {
+                            cover -= 1;
+                        }
                         let thick = if cover == 0 {
                             0
                         } else {

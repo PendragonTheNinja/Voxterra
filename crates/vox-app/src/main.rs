@@ -1036,15 +1036,26 @@ impl App {
             .map_or(String::new(), |l| format!(", {l}"));
         let units = self.session.generator.units(x, z);
         let bedrock = units.at(c.surface.height);
+        let names = &self.session.registry;
+        // A metamorphic rock says what it was and how hot it got (M17).
+        let history = if bedrock.zone == vox_worldgen::geology::Zone::Unaltered {
+            format!("{:?}", bedrock.age)
+        } else {
+            format!(
+                "{:?}, {}, once {}",
+                bedrock.age,
+                bedrock.zone.name(),
+                names.get(bedrock.protolith).name
+            )
+        };
         format!(
-            "{}{landform} {:.0}C {:.0}mm lat {:.1} | {}, {} ({:?})",
+            "{}{landform} {:.0}C {:.0}mm lat {:.1} | {}, {} ({history})",
             c.biome.name(),
             c.temperature,
             c.precipitation,
             self.session.store.shape().latitude_degrees(z),
             units.province.name(),
-            self.session.registry.get(bedrock.rock).name,
-            bedrock.age
+            names.get(bedrock.rock).name,
         )
     }
 

@@ -188,3 +188,24 @@ surface materials and a pool, a few blocks across: true size.
 - **Volcanoes after the drainage network.** Rivers would have to be
   carved through them or would vanish under them. Before it, rivers flow
   round them, as round inselbergs.
+
+## As built: task 1 (2026-12-08, generator version 28)
+
+As decided, with these values and corrections (the milestone spec's
+*Task 1 as built* has the numbers):
+
+- Heat at the datum: 5.4 on a collision's axis, 2.4 at the core's edge,
+  falling across the fold belt; 4.4 on an old orogen's axis; 1.8 under
+  an arc; 1.6 at most in a suture's ophiolite. A zone per 300 blocks of
+  depth.
+- **Ocean floor is never metamorphosed.** It is younger than the events,
+  and outside the crust they heated.
+- **The high-pressure belt is only Thalassian and younger.** Blueschist
+  is almost unknown on Earth before ~800 Ma; the Eoan and Ferrian
+  sutures have none. Eclogite is the belt from grade 4.5, so it lies
+  deep in it.
+- The arcs' forearcs are not given a high-pressure belt: they lie
+  offshore in almost every world, and their basement is the continent's
+  gneiss, which blueschist does not overprint. The paired belts are the
+  sutures'.
+- Foreland molasse no longer lies on the orogen core that shed it.
