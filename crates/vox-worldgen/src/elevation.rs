@@ -372,6 +372,12 @@ pub struct Surface {
     /// Blocks rain-dissected hills' ridges raised it (M15): 0 from the
     /// elevation field; the generator sets it. Counted in `height`.
     pub ridge: i64,
+    /// A hot spring's or fumarole's deposit on top (M17 task 4):
+    /// travertine, sinter or sulphur, `crust_depth` blocks of it; air
+    /// and 0 from the elevation field; the generator sets it. Counted in
+    /// `height`.
+    pub crust: vox_core::BlockId,
+    pub crust_depth: i64,
 }
 
 /// Wavelengths of the biome-boundary noise, blocks: edges wander over a
@@ -727,6 +733,8 @@ impl Elevation {
             rock: false,
             ridge: 0,
             dome: 0,
+            crust: vox_core::registry::AIR,
+            crust_depth: 0,
         }
     }
 

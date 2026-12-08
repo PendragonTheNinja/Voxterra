@@ -1580,7 +1580,8 @@ mod geology_map {
     }
 
     /// The bedrock at the ground over a window, close enough to see the
-    /// plutons, their aureoles and dikes (M17 task 2):
+    /// plutons, their aureoles and dikes (M17 task 2), and a hot spring's
+    /// or fumarole's crust on it (task 4):
     /// `WIN=x,z,size` (centre and side in blocks; by default an arc's
     /// batholith on land), `WIN_PX` pixels a side.
     #[test]
@@ -1625,7 +1626,13 @@ mod geology_map {
             let x = cx - size / 2 + ((k % px) as f64 * per) as i64;
             let z = cz - size / 2 + ((k / px) as f64 * per) as i64;
             let h = heights[k];
-            let rock = g.units(x, z).at(h).rock;
+            // A hot spring's or fumarole's crust over the bedrock (task 4).
+            let s = &grounds[k].0;
+            let rock = if s.crust_depth > 0 {
+                s.crust
+            } else {
+                g.units(x, z).at(h).rock
+            };
             *legend.entry(reg.get(rock).name).or_default() += 1;
             // Light from the north-west, so the relief reads.
             let (i, j) = (k % px, k / px);
@@ -1638,8 +1645,12 @@ mod geology_map {
                     crate::drainage::Body::Lake
                         | crate::drainage::Body::River(_)
                         | crate::drainage::Body::SaltLake
+                        | crate::drainage::Body::Spring
                 );
-            let c = if wet {
+            let c = if wet && grounds[k].1.body == crate::drainage::Body::Spring {
+                // A hot spring's water: milky turquoise over its deposit.
+                [90, 175, 200]
+            } else if wet {
                 [70, 120, 190]
             } else if h <= SEA_LEVEL_BLOCKS {
                 c.map(|v| (v as f64 * 0.5) as u8)

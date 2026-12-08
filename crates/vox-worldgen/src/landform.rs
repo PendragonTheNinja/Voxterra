@@ -578,6 +578,8 @@ mod tests {
             rock: false,
             ridge: 0,
             dome: 0,
+            crust: vox_core::registry::AIR,
+            crust_depth: 0,
         }
     }
 

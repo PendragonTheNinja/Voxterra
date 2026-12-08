@@ -91,7 +91,7 @@ pub fn block_in(col: &Column, wy: i64, strata: impl Fn(i64) -> BlockId) -> Block
         && wy <= w.level
         && matches!(
             w.body,
-            Body::River(_) | Body::Lake | Body::SaltLake | Body::Pool
+            Body::River(_) | Body::Lake | Body::SaltLake | Body::Pool | Body::Spring
         )
     {
         return if wy == w.level && w.body == Body::Lake && col.temperature < LAKE_ICE_BELOW_C {
@@ -99,6 +99,10 @@ pub fn block_in(col: &Column, wy: i64, strata: impl Fn(i64) -> BlockId) -> Block
         } else {
             r::WATER
         };
+    }
+    // A hot spring's or fumarole's deposit (M17 task 4), on everything.
+    if wy <= h && h - wy < col.surface.crust_depth {
+        return col.surface.crust;
     }
     if wy <= h {
         // What water lays on the ground under it.
@@ -117,7 +121,7 @@ pub fn block_in(col: &Column, wy: i64, strata: impl Fn(i64) -> BlockId) -> Block
                 },
                 1,
             )),
-            Body::Dry | Body::Wetland | Body::Floodplain | Body::Delta => None,
+            Body::Dry | Body::Wetland | Body::Floodplain | Body::Delta | Body::Spring => None,
         };
         if let Some((block, thick)) = bed
             && d < thick
@@ -317,6 +321,8 @@ mod tests {
                 rock: false,
                 ridge: 0,
                 dome: 0,
+                crust: r::AIR,
+                crust_depth: 0,
             },
             temperature: 10.0,
             sea_level_temperature: 10.0,

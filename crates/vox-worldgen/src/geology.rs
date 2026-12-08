@@ -32,8 +32,10 @@
 use std::sync::OnceLock;
 
 mod intrusions;
+mod springs;
 mod volcanoes;
 pub use intrusions::{Dike, Intrusions, PEGMATITE_SHELL, Pluton, Sill, edit, older};
+pub use springs::{Springs, Vent, VentKind, VentSetting, is_carbonate};
 pub use volcanoes::{Cone, Kind as VolcanoKind, Setting as VolcanoSetting, Volcano, Volcanoes};
 
 use vox_core::registry as r;
@@ -644,6 +646,8 @@ pub struct Geology {
     intrusions: OnceLock<Intrusions>,
     /// Volcanoes, the same way (M17 task 3).
     volcanoes: OnceLock<Volcanoes>,
+    /// Hot springs and fumaroles, the same way (M17 task 4).
+    springs: OnceLock<Springs>,
     /// The direction noise a cone's gullies follow.
     gullies: LandformNoise,
 }
@@ -735,6 +739,7 @@ impl Geology {
             fold_phase: n(6_000, 9),
             intrusions: OnceLock::new(),
             volcanoes: OnceLock::new(),
+            springs: OnceLock::new(),
             gullies: n(45, 10),
         }
     }
@@ -2084,6 +2089,63 @@ mod tests {
 
     /// Volcanoes are where Earth puts them (M17 criterion 5): each kind
     /// only in its settings, with its setting's rock; every plume has one.
+    #[test]
+    fn vents_only_where_the_crust_is_hot() {
+        let (mut kinds, mut deposits) = (
+            std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::new(),
+        );
+        for g in worlds() {
+            let geo = g.geology();
+            let el = g.elevation();
+            for v in geo.all_vents(el) {
+                *kinds
+                    .entry(format!("{:?} {:?}", v.kind, v.setting))
+                    .or_insert(0u32) += 1;
+                // Where it is hot: on a volcano, or on a continental rift.
+                match v.setting {
+                    VentSetting::Volcano => assert!(
+                        geo.volcanoes_near(el, v.x, v.z).iter().any(|vol| {
+                            let dx = g.shape().delta_x(vol.x, v.x) as f32;
+                            let dz = g.shape().delta_z(vol.z, v.z) as f32;
+                            vol.setting != VolcanoSetting::Track
+                                && vol.kind != VolcanoKind::CinderCone
+                                && dx * dx + dz * dz <= vol.radius * vol.radius
+                        }),
+                        "{v:?} on no volcano"
+                    ),
+                    VentSetting::Rift => {
+                        let w = geo.weights(el, v.x, v.z);
+                        assert!(w.rift > 0.5 && w.continental, "{v:?} off the rift");
+                        assert_eq!(v.kind, VentKind::HotSpring);
+                    }
+                }
+                // Its deposit fits its rock.
+                match v.kind {
+                    VentKind::Fumarole => assert_eq!(v.deposit, r::SULPHUR),
+                    VentKind::HotSpring => {
+                        let base = el.surface(v.x, v.z).height;
+                        let top = base
+                            + geo
+                                .cone(el, v.x, v.z, base)
+                                .map_or(0, |c| c.add.round() as i64);
+                        let strata = geo.strata(el, v.x, v.z);
+                        let carbonate = (top - 160..=top).any(|y| is_carbonate(strata.rock(y)));
+                        let want = if carbonate { r::TRAVERTINE } else { r::SINTER };
+                        assert_eq!(v.deposit, want, "{v:?}");
+                        *deposits.entry(v.deposit.0).or_insert(0u32) += 1;
+                    }
+                }
+            }
+        }
+        eprintln!("{kinds:?} deposits {deposits:?}");
+        assert!(kinds.len() >= 3, "{kinds:?}");
+        assert!(
+            deposits.contains_key(&r::TRAVERTINE.0) && deposits.contains_key(&r::SINTER.0),
+            "{deposits:?}"
+        );
+    }
+
     #[test]
     fn volcanoes_where_earth_puts_them() {
         use VolcanoKind as K;

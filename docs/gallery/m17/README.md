@@ -19,3 +19,7 @@ shows.
 | `task3-caldera-lake-section.jpg` | task 3 | A section through it (×2 vertical): the floor sunk below the ground round it, the lake within the rim, the dome on the floor |
 | `task3-island-arc-volcano.jpg` | task 3 | An island arc's stratovolcano at (57, 37 904), 4 km: it rises from the sea floor at −259 to an island with its crater |
 | `task3-ocean-island-shield.jpg` | task 3 | The shield over a plume at (104 194, 73 177), 8 km: 516 blocks from the sea floor, an island about 800 across with its summit pit; another of the track's shields to the north-west |
+| `task4-travertine-spring.png` | task 4 | A hot spring on a continental rift at (29 417, 88 367), 64 blocks a side, 10 px a block: the pool over its vent, and its travertine apron stepping down the slope to the north-east in lobed terraces, a pool on every tread (limestone lies under the rift's basalt) |
+| `task4-travertine-terraces-profile.png` | task 4 | The same spring in profile, block by block down its slope (`block_at`, 20 px a block): the vent's pool two deep, three treads with their pools, the apron's front stepping down to the hillside; the soil it was laid on buried under it |
+| `task4-sinter-spring.png` | task 4 | A hot spring on a volcano's flank at (122 402, 38 858), 64 blocks a side: its apron is siliceous sinter, no carbonate under it |
+| `task4-fumaroles.jpg` | task 4 | Fumaroles' sulphur crusts (yellow) round the craters of two neighbouring stratovolcanoes at (75 180, 191 300), 260 blocks a side; a lava dome's dacite between them |

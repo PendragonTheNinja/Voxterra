@@ -260,3 +260,20 @@ built* has the numbers):
   rim inward, so its rim stands at its height or above all the way
   round, which is what keeps its lake.
 
+## As built: task 4 (2026-12-08, generator version 31)
+
+As decided, with these values and one addition (the spec's *Task 4 as
+built* has the numbers):
+
+- **A spring's water is its own body** (`Body::Spring`), not a lake or a
+  wetland pool: it never freezes, lays no silt or mud, and leaves the
+  column's biome as it was.
+- **A pool asks its neighbours.** The terraces' pools are held by the
+  next tread's lip, but where the apron's thickness is capped on a steep
+  slope a neighbour can stop short of its tread. A column is a pool only
+  where its four neighbours, judged by the same rules without asking
+  their own pools, will hold it; otherwise it is deposit to the tread's
+  level.
+- **Travertine needs carbonate within 160 blocks below** the spring's
+  ground; the decision said only "where its column holds carbonate".
+

@@ -137,6 +137,8 @@ or around any of this (milestone 20), or rock resistance in erosion
    built*.
 4. **Hot springs and fumaroles**: where, and their deposits. New blocks:
    travertine, sinter, sulphur. One generator version.
+   **Built 2026-12-08 (`GENERATOR_VERSION` 31)** — see *Task 4 as
+   built*.
 5. **Every world, the gallery, the retrospective draft.**
 
 ## Task 1 as built (2026-12-08)
@@ -345,6 +347,54 @@ or around any of this (milestone 20), or rock resistance in erosion
   (output unchanged here). Two `log10` calls in the drainage network
   (M14) are the same kind of risk; they have held so far, and are left
   for the owner's native run to confirm.
+
+## Task 4 as built (2026-12-08)
+
+- **Where it lives.** `geology/springs.rs` keeps the vents on one
+  lattice of 512-block cells, each worked out on first use from the
+  volcanoes round it and two rift draws of its own; `Generator::vent`
+  lays them on the ground, after the crater's water and before dunes.
+- **Where:** a volcano's vents are a pure function of the volcano. A
+  stratovolcano has 2–4 fumaroles round its summit and up to 2 hot
+  springs low on its flanks; a caldera 1–3 fumaroles and 2–5 springs on
+  its floor and inner slopes; a shield (over a plume) 1–2 fumaroles at its
+  pit and perhaps a spring; a lava dome a fumarole. Cinder cones and the
+  extinct shields along a track have none. A continental rift has a
+  spring in about a third of its cells' draws. A vent under water (a
+  crater lake, a river) is not there. In three worlds: 1 620 fumaroles,
+  651 volcano springs, 1 306 rift springs
+  (`vents_only_where_the_crust_is_hot`).
+- **Deposit:** travertine where carbonate (limestone, dolostone, chalk,
+  marble) lies within 160 blocks below the spring's ground, sinter
+  elsewhere; 1 157 travertine and 800 sinter springs in the three worlds.
+  A rift's springs are mostly travertine, from its cover's limestone; a
+  volcano's mostly sinter.
+- **Shape:** a pool 1.5–3.5 blocks in radius and 1–2 deep at the vent's
+  ground; an apron 8–18 blocks out, falling a block every four blocks
+  from the pool's edge, laid where the ground is lower than that, so it
+  spreads downhill only; lobed by direction (±18%) so its terraces are
+  not circles. Each tread holds a pool a block deep behind a lip at its
+  outer edge. At most 12 blocks are laid on the ground, less toward the
+  apron's end, so its front steps down at two blocks a block instead of
+  standing as a cliff. A fumarole is a crust of sulphur 1.5–4 blocks
+  across with a ragged edge.
+- **Every pool is held.** A pool's column asks its four neighbours,
+  by the same rules, whether each will stand at its level or hold the
+  same spring's water, and is a pool only if all do: the apron's cap had
+  let a tread's pool leak past a neighbour on a steep slope
+  (`hot_springs_hold_their_water`, which failed first; 1 396 springs
+  with water, 93 716 pool columns, every one held). The water is its own
+  body, `Body::Spring`: it never freezes and never makes a lake's biome.
+- **Not in the fingerprint.** The pinned fingerprint did not change: its
+  sample holds no vent. The version is bumped all the same, because the
+  output changed.
+- **Instruments:** `bedrock_window` draws a spring's or fumarole's
+  crust and its pools.
+- **Cost:** a column asks only the vent cells within 19 blocks of it,
+  almost always one. `ground()` 0.90 µs a column (v30 0.84).
+- **Not done:** a spring is too small for the LOD, which never draws
+  where full resolution does. Springs fed by groundwater (at an
+  aquifer's contact, a karst resurgence) are milestone 19's.
 
 ## Non-goals
 

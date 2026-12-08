@@ -157,6 +157,14 @@ impl<T> Lattice<T> {
         self.cells[(j * self.nx + i) as usize].get_or_init(|| make(i, j).into_boxed_slice())
     }
 
+    /// The centre of cell `(i, j)`: canonical blocks.
+    pub(super) fn centre(&self, i: i64, j: i64) -> (i64, i64) {
+        (
+            ((i as f64 + 0.5) * self.cell_x) as i64,
+            ((j as f64 + 0.5) * self.cell_z) as i64,
+        )
+    }
+
     /// A point in cell `(i, j)` from a hash: canonical blocks.
     pub(super) fn point(&self, i: i64, j: i64, h: u64) -> (i64, i64) {
         let fx = (h & 0xFFFF) as f64 / 65_536.0;

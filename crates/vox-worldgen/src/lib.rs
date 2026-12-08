@@ -253,7 +253,7 @@ fn is_cliff(k: usize, stride: i64, height: &impl Fn(usize) -> i64) -> bool {
 
 fn wet_top(w: &Water) -> i64 {
     match w.body {
-        Body::River(_) | Body::Lake | Body::SaltLake | Body::Pool => w.level,
+        Body::River(_) | Body::Lake | Body::SaltLake | Body::Pool | Body::Spring => w.level,
         Body::Dry | Body::SaltFlat | Body::Wetland | Body::Floodplain | Body::Delta => i64::MIN,
     }
 }
@@ -273,6 +273,38 @@ const SLOPE_STEP: i64 = 8;
 /// Dunes clear of rivers (M15): none within the first of these distances
 /// beyond a river's bank, full beyond the second, blocks. Rivers run in the
 /// interdunes, never over a crest (criterion 5).
+/// A hot spring's apron (M17 task 4): blocks it falls per block outward,
+/// so each terrace's tread is 1 / this wide; how far before a step a
+/// tread's lip begins; and the most it is laid on the ground.
+const TERRACE_SLOPE: f32 = 0.25;
+const TERRACE_LIP: f32 = 1.5;
+const MAX_APRON: i64 = 12;
+
+/// The height a spring's apron is filled to `d` from its vent: its level
+/// over the pool and round it, then a block lower every 1 /
+/// [`TERRACE_SLOPE`] blocks, measured from the pool's edge so its rim is
+/// at its level.
+fn spring_target(v: &geology::Vent, level: i64, d: f32) -> i64 {
+    level - spring_step(v, d)
+}
+
+fn spring_step(v: &geology::Vent, d: f32) -> i64 {
+    (TERRACE_SLOPE * (d - v.size).max(0.0)).floor() as i64
+}
+
+/// The most of a spring's deposit laid on the ground `d` from its vent:
+/// [`MAX_APRON`], less toward the apron's end, so its front falls at most
+/// two blocks a block rather than in a cliff.
+fn apron_cap(v: &geology::Vent, d: f32) -> i64 {
+    (((v.reach - d) * 2.0).floor() as i64 + 1).clamp(1, MAX_APRON)
+}
+
+/// Whether `d` from a spring's vent is a tread's lip: its outer edge, or
+/// the apron's.
+fn spring_lip(v: &geology::Vent, d: f32) -> bool {
+    spring_step(v, d + TERRACE_LIP) != spring_step(v, d) || d + TERRACE_LIP >= v.reach
+}
+
 const DUNE_RIVER_CLEAR: (f32, f32) = (4.0, 40.0);
 
 /// Lowland rivers (task 4): below this slope a river has a floodplain.
@@ -499,7 +531,13 @@ pub enum DrainageSource {
 ///   conduit to the floor; a caldera's floor sinks below the ground round
 ///   it. The network neither cuts nor floods inside a crater's rim. Sandy
 ///   beaches on volcanic rock are black.
-pub const GENERATOR_VERSION: u32 = 30;
+///   31 — M17 task 4: hot springs and fumaroles (ADR-0029 §6). Springs on
+///   volcanoes' flanks, on caldera floors and along continental rifts: a
+///   pool, and below it an apron of travertine (carbonate within 160
+///   blocks below) or sinter, terraced on a slope with a pool on each
+///   tread, every pool held on all four sides. Sulphur crusts round
+///   fumaroles near summits and in calderas.
+pub const GENERATOR_VERSION: u32 = 31;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -684,6 +722,26 @@ impl Generator {
     /// toward rivers: they only ever raise ground the water was fitted to,
     /// so no water is left held by air, and rivers keep to the interdunes.
     pub fn ground(&self, wx: i64, wz: i64) -> (elevation::Surface, Water) {
+        let (base, mut s, mut water) = self.shaped(wx, wz);
+        if self.vent(wx, wz, &mut s, &mut water) {
+            return (s, water);
+        }
+        let h = s.height;
+        if water.body == Body::Dry && h > 0 {
+            let sand = self.dune_sand(wx, wz, base, water.near);
+            s.height += sand;
+            s.sand = sand;
+            if sand == 0 && !s.rock {
+                s.ridge = self.ridges(wx, wz, base, water.near);
+                s.height += s.ridge;
+            }
+        }
+        (s, water)
+    }
+
+    /// [`Self::ground`] before vents, dunes and ridges: the base surface,
+    /// and the shaped surface and its water.
+    fn shaped(&self, wx: i64, wz: i64) -> (elevation::Surface, elevation::Surface, Water) {
         let (base, mut s, _) = self.landformed(wx, wz);
         let cone = self.geology().cone(&self.elevation, wx, wz, base.height);
         s.height = self.erode(wx, wz, s.height, cone);
@@ -719,16 +777,93 @@ impl Generator {
             };
         }
         s.height = h;
-        if water.body == Body::Dry && h > 0 {
-            let sand = self.dune_sand(wx, wz, base, water.near);
-            s.height += sand;
-            s.sand = sand;
-            if sand == 0 && !s.rock {
-                s.ridge = self.ridges(wx, wz, base, water.near);
-                s.height += s.ridge;
-            }
+        (base, s, water)
+    }
+
+    /// A hot spring or fumarole (M17 task 4, ADR-0029 §6) on a dry
+    /// column above the sea; whether one did anything. A spring's level is
+    /// its vent's shaped ground: a pool there, and below it an apron of
+    /// its deposit falling [`TERRACE_SLOPE`] a block outward from the pool
+    /// in steps of a block, laid where the ground is lower than that, each step's
+    /// tread a pool a block deep behind its lip. Where the ground is
+    /// higher, it is left as it is: the water runs downhill.
+    fn vent(&self, wx: i64, wz: i64, s: &mut elevation::Surface, water: &mut Water) -> bool {
+        let Some((v, d)) = self.geology().vent_at(&self.elevation, wx, wz) else {
+            return false;
+        };
+        if water.body != Body::Dry || s.height <= 0 {
+            return false;
         }
-        (s, water)
+        if v.kind == geology::VentKind::Fumarole {
+            s.crust = v.deposit;
+            s.crust_depth = 1;
+            return true;
+        }
+        let Some(level) = self.spring_level(&v) else {
+            return false;
+        };
+        let g = s.height;
+        let target = spring_target(&v, level, d);
+        let cap = apron_cap(&v, d);
+        let h = if g < target - cap {
+            // Too far below to fill: the apron's front, falling at most
+            // two blocks a block to the ground.
+            g + cap
+        } else if (d < v.size || (g < target && !spring_lip(&v, d)))
+            && [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .into_iter()
+                .all(|(ox, oz)| self.holds_spring(&v, level, target, wx + ox, wz + oz))
+        {
+            // The pool over the vent, or one on a tread behind its lip.
+            *water = Water {
+                level: target,
+                body: Body::Spring,
+                near: None,
+            };
+            target - if d < v.size { v.depth } else { 1 }
+        } else if g < target {
+            target
+        } else if d < v.size + 2.0 {
+            // A skin of the deposit round the pool, uphill too.
+            g
+        } else {
+            return false;
+        };
+        s.crust = v.deposit;
+        s.crust_depth = (h - g).max(0) + 1;
+        s.height = h;
+        s.rock = false;
+        true
+    }
+
+    /// A hot spring's level: its vent's shaped ground, where that is dry
+    /// land.
+    fn spring_level(&self, v: &geology::Vent) -> Option<i64> {
+        let (_, at, w) = self.shaped(v.x, v.z);
+        (w.body == Body::Dry && at.height > 0).then_some(at.height)
+    }
+
+    /// Whether the column at `(x, z)` will hold water at `level` beside a
+    /// pool of spring `v` (its vent at `vent_level`): ground at that level
+    /// or above, or the same spring's apron there filled to a tread at
+    /// least as high, which is a pool at it or ground at it. Mirrors
+    /// [`Self::vent`]'s rules without asking it, so no column's pool
+    /// depends on its neighbours' pools.
+    fn holds_spring(&self, v: &geology::Vent, vent_level: i64, level: i64, x: i64, z: i64) -> bool {
+        let (_, s, w) = self.shaped(x, z);
+        if s.height >= level {
+            return true;
+        }
+        if w.body != Body::Dry || s.height <= 0 {
+            return false;
+        }
+        match self.geology().vent_at(&self.elevation, x, z) {
+            Some((n, d)) if (n.x, n.z) == (v.x, v.z) => {
+                let target = spring_target(v, vent_level, d);
+                target >= level && s.height >= target - apron_cap(v, d)
+            }
+            _ => false,
+        }
     }
 
     /// Blocks rain-dissected hills (M15 task 4) raise a dry column: ridges
@@ -1816,6 +1951,64 @@ mod tests {
         assert!(
             lakes >= 5 && checked > 500,
             "{lakes} lakes, {checked} columns"
+        );
+    }
+
+    /// A hot spring's pool and its terraces' pools are held on every side
+    /// (M17 task 4): by ground at their level or above, or by the same
+    /// spring's water; and the pools and the apron are the spring's
+    /// deposit, a fumarole's ground sulphur.
+    #[test]
+    fn hot_springs_hold_their_water() {
+        use vox_core::registry as r;
+        let (mut springs, mut pools, mut crust) = (0, 0, 0);
+        for seed in [0x7e22ac0de_u64, 0x51DE_0001, 0x0BAD_5EED] {
+            let g = Generator::new(seed, WorldShape::DEFAULT);
+            for v in g.geology().all_vents(g.elevation()) {
+                let reach = v.reach.ceil() as i64 + 1;
+                let mut any = false;
+                for dz in -reach..=reach {
+                    for dx in -reach..=reach {
+                        let (x, z) = (v.x + dx, v.z + dz);
+                        let (s, w) = g.ground(x, z);
+                        if s.crust_depth == 0 {
+                            continue;
+                        }
+                        let top = g.block_at(x, s.height, z);
+                        assert!(
+                            top == r::TRAVERTINE || top == r::SINTER || top == r::SULPHUR,
+                            "({x}, {z}) top {top:?}"
+                        );
+                        crust += 1;
+                        if w.body != Body::Spring {
+                            continue;
+                        }
+                        any = true;
+                        pools += 1;
+                        assert!(s.height < w.level, "({x}, {z})");
+                        assert_eq!(g.block_at(x, w.level, z), r::WATER, "({x}, {z})");
+                        for (ox, oz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                            let (sn, wn) = g.ground(x + ox, z + oz);
+                            assert!(
+                                (wn.body == Body::Spring && wn.level == w.level)
+                                    || sn.height >= w.level,
+                                "({x}, {z}): the pool at {} leaks past ({}, {}) at {} {:?}",
+                                w.level,
+                                x + ox,
+                                z + oz,
+                                sn.height,
+                                wn.body
+                            );
+                        }
+                    }
+                }
+                springs += usize::from(any);
+            }
+        }
+        eprintln!("{springs} springs with water, {pools} pool columns, {crust} crust columns");
+        assert!(
+            springs >= 20 && pools > 200,
+            "{springs} springs, {pools} pools"
         );
     }
 
@@ -3762,7 +3955,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (30, 0x2492_c210_de6e_e0dc);
+        const PINNED: (u32, u64) = (31, 0x2492_c210_de6e_e0dc);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

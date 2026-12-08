@@ -186,7 +186,7 @@ pub fn water_biome(
         Body::Pool | Body::Wetland => Biome::Marsh,
         Body::Delta if sea_level_c >= MANGROVE_FROM_C => Biome::MangroveCoast,
         Body::Delta => Biome::Delta,
-        Body::Dry => return None,
+        Body::Dry | Body::Spring => return None,
     })
 }
 
@@ -422,6 +422,8 @@ mod tests {
             rock: false,
             ridge: 0,
             dome: 0,
+            crust: vox_core::registry::AIR,
+            crust_depth: 0,
         }
     }
 
@@ -484,6 +486,8 @@ mod tests {
             rock: false,
             ridge: 0,
             dome: 0,
+            crust: vox_core::registry::AIR,
+            crust_depth: 0,
         };
         // Mid-latitude: sea level 12 °C. Snow from ~470.
         assert_eq!(at(peak(600), 12.0, 1_000.0), Biome::AlpineRock);

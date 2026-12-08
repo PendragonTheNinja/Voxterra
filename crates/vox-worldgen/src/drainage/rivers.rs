@@ -167,6 +167,9 @@ pub enum Body {
     /// A wetland's shallow pool (task 4): water a block deep at the
     /// river's level — finite water, in the hybrid's terms.
     Pool,
+    /// A hot spring's pool or a pool on its terraces (M17 task 4): the
+    /// generator's, never the network's. It never freezes.
+    Spring,
     /// Waterlogged ground of a wetland, at the river's level.
     Wetland,
     /// Flat ground beside a lowland river, a block above it.
