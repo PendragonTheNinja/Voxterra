@@ -351,7 +351,10 @@ belongs in the milestone's retrospective.*
 
   Meanwhile, at the owner's word (2026-12-08: "all of the geology
   milestones"), milestone 18, *Rock Shapes the Land*, is in progress
-  (`docs/milestones/18-rock-shapes-the-land.md`, ADR-0030 proposed).
+  (`docs/milestones/18-rock-shapes-the-land.md`, ADR-0030 proposed):
+  tasks 1 (rock in the erosion stage, v32) and 2 (stripping to resistant
+  beds, v33) are built; world creation is ~28% over M17's, against a 20%
+  budget (the spec's *Task 2 as built*).
 - **Open decision records:** ADR-0022 (relight and mesh off the frame) is
   proposed and its gate is met: the passes hold the frame thread ~320 ms
   of every sprinting second, and the 1% low is 72–77 fps against a median
