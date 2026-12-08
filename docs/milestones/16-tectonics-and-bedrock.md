@@ -403,3 +403,78 @@ The surface over real rock: `GENERATOR_VERSION` 27.
   passive" rather than fail.
 - **Cost.** Mixed underground chunks cost memory and meshing that uniform
   stone never did. Measure at task 4, not at the end.
+
+## Task 6 and the retrospective (draft, 2026-12-08)
+
+**Not closed.** Every task is built and every automated criterion holds;
+criterion 11 (the owner's walk) and the bench that counts (the owner's,
+against M15's close, criterion 10) are his. This section becomes the
+retrospective when he has walked version 27.
+
+### Task 6, built
+
+- **Every world:** `every_biome_in_every_world` and
+  `every_landform_in_every_world` pass on version 27 (738 s, release);
+  `provinces_in_every_world` holds the minimum set in the smallest world.
+  The terrain's shape is unchanged since version 25 — rock does not yet
+  shape the land (milestone 18) — so M14's water and M15's landforms are
+  where they were; closed basins stay at 19.3%.
+- **The game runs:** 60 s in the cloud container on version 27 settles
+  (`gen`, `dirty`, `relight` 0), no panics, and the readout names the
+  province and the rock underfoot.
+- **Gallery:** `task5-mesa-wall-before-after.jpg` (a mesa's wall, near)
+  and `task5-far-mesas-before-after.jpg` (the same, far): versions 25
+  and 27.
+
+### Criteria
+
+1. **ADRs:** 0025 (the framework), 0027 (translucent ice) and 0028
+   (provinces and strata) are written, built and proposed; to be accepted
+   with the retrospective. Every tunable is a field of
+   `tectonics::Params` or `geology::Params`, not yet written to
+   `world.meta` (ADR-0028 §7). **Met, pending acceptance.**
+2. **Instruments:** `tectonics_map`, `geology_map` (provinces, bedrock),
+   `cross_section`, the readout. **Met.**
+3. **The framework is tectonics:** task 1's fifteen tests. **Met.**
+4. **The terrain is ADR-0010's:** task 2's statistics. **Met.**
+5. **Strata obey the checklist:** superposition, continuity, folds and
+   flat beds, nonconformities under platforms, the same bed on both walls
+   of a valley (157 of 158). **Met.** Rifts' tilted blocks are in the
+   datum but have no test of their own.
+6. **Rocks in their settings:** banded iron and stromatolites no younger
+   than Ferrian, coal only in swamps, fossils no older than Thalassian;
+   outcrop 76% sedimentary in the default world, 57% in the smallest
+   (Earth about two-thirds). **Met.**
+7. **Every world, every size:** all fifteen provinces in the default
+   world, the minimum set in the smallest. **Met.**
+8. **The earlier milestones hold:** every biome, every landform, every
+   M14 test. **Met.**
+9. **Near and far agree:** bare rock in its colour and beds on LOD
+   cliffs, `lod_cliffs_wear_the_beds_full_resolution_shows`. **Met.** The
+   far view shows beds, not a clastic bed's thin coloured bedding.
+10. **Sound and fast:** deterministic, per-chunk independent
+    (`the_ground_cache_never_changes_a_chunk`, `generation_is_deterministic`);
+    version 27, fingerprint pinned; the hidden-chunk shortcut and a dark
+    lighting shortcut for mixed opaque chunks; 65% of buried chunks still
+    uniform; world creation unchanged (the datum fills lazily). The cloud
+    bench is within noise. **Met here; the owner's bench decides.**
+11. **The owner's walk** — a canyon with the same beds on both walls, a
+    fold belt's ridges, a shield, a coast of each kind. **To come.**
+
+### For the walk
+
+The readout names the province and the rock under the soil (with its
+age); the P key's `VIEW` line, as always, lets any view be re-rendered.
+Places to start, default world (seed `0x7e22ac0de`):
+
+- **Mesas and a coal seam:** (43 151, 80, 18 383), looking west.
+- **A shield and a fold belt:** the bottom section of
+  `task3-sections-7e22ac0de.jpg`, (60 000, 150 000) → (120 000, 165 000).
+- Anything cut deep: canyons, fjords, U-troughs show the beds in their
+  walls; the mine in any hillside shows them underfoot.
+
+Things to judge, each a number to change: the thickness of the cover
+(`Params::cover_scale`), how often a shield shows (`shield_below`), the
+coal and salt shares, the badlands' banding (only clastic beds), till's
+and loess's reach (`TILL_FROM`, `LOESS_FROM`, `LOESS_ARIDITY`), and ice
+(`ICE_ALPHA` 190, `ICE_FILTER` 3, ADR-0027).

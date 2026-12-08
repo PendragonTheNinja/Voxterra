@@ -331,7 +331,11 @@ The owner's ideas for all of them, and a proposed order, are recorded in
   **Task 5 is built (2026-12-08, `GENERATOR_VERSION` 27):** soil on
   the true bed, bands only on clastic beds, inselbergs and tors granite
   through, till and loess, and the LOD's cliffs banded by their beds.
-  **Next: task 6** (every world, the surveys, the gallery, the walk).
+  **Task 6 is built (2026-12-08):** every biome and every landform in
+  every world on version 27, gallery `task5-*`, and the retrospective
+  drafted at the end of the spec. **Next: the owner's walk and bench of
+  version 27**, then the retrospective and ADRs 0025, 0027 and 0028
+  accepted; milestone 17 (intrusions, metamorphism, volcanoes) after.
   No low-end machine exists yet — M12's spec says how to judge low-end
   performance by proxy.
 - **Last completed milestone:** 15 — Landforms by Climate (2026-12-07);
