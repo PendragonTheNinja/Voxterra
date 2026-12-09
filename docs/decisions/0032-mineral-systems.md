@@ -138,3 +138,20 @@ every surface block; nothing else in the LOD changes.
   in the deposit's own frame, so the seam of the torus lays the same ore
   on every lap. §6: the LOD asks the lattices for its tops at strides up
   to 4 only; beyond that a body is a few cells wide.
+
+## Owner's decision on ore storage (2026-12-09)
+
+§1 is accepted for this milestone: **one block per mineral, grade as
+density**. The plan beyond it, so it is settled when that work comes:
+
+1. **Block states belong to the block-shapes milestone**, which needs
+   them anyway (stairs, slabs, slopes, orientation). The state system is
+   designed once there, for every user, not around ore alone here.
+2. **Ore gains a `host` state then**, so an ore block is drawn as its
+   host rock with the mineral over it (tin in granite unlike tin in
+   schist). The mineral blocks and their keys stay as they are; the
+   generator already knows the host at every ore block, since it chose
+   the ore from that rock's beds.
+3. **Per-block grade is phase 2's decision**, made with smelting: a
+   coarse grade state (poor, medium, rich) may be laid over density if
+   assaying and yield want it. Density stays the tell a prospector reads.
