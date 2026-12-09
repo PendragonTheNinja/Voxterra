@@ -378,6 +378,8 @@ After M18 the world is solid below its surface:
   M14/M15's coasts are graded to the sea, and 96% of shore columns stand
   no more than 1 block above the sea 8 blocks inland. A sea cave there
   would be a hole in the beach. They need rocky, cliffed coasts first,
-  which belongs with the coastal landforms (carried forward; the owner
-  to place it).
+  which belongs with the coastal landforms (carried forward). **Owner,
+  2026-12-09: cliffed coasts come before sea caves.**
+- Owner, 2026-12-09, on chunk generation's cost (~29% over M17 after
+  M18): acceptable for now; further optimisation later.
 
