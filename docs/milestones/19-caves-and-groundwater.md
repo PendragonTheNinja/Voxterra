@@ -141,7 +141,8 @@ After M18 the world is solid below its surface:
    2026-12-09 (version 38).**
 4. **Lava tubes.** One generator version. **Built 2026-12-09 (version
    39).**
-5. **Sea caves and rock shelters.** One generator version.
+5. **Sea caves and rock shelters.** One generator version. **Rock
+   shelters built 2026-12-09 (version 40); sea caves deferred** (below).
 6. **Every world, the LOD, the lighting in caves, the gallery, the
    retrospective draft.**
 
@@ -346,4 +347,33 @@ After M18 the world is solid below its surface:
   summit rather than along their own heading, so each turn at a
   kilometre out jumped a hundred blocks sideways (zigzags); and tubes ran
   on from the summit onto higher land beside the shield, uphill.
+
+## Task 5 as built (2026-12-09, `GENERATOR_VERSION` 40)
+
+- **Rock shelters** (`Caves::shelters_near`): a site in each 40-block
+  cell; where the ground 5 blocks uphill (the steepest of eight
+  directions) rises at least 6, the riser is read for a contact: a bed at
+  least twice as erodible as the one on it, between 3 blocks above the
+  foot and the top. The hollow is a horizontal capsule along the face,
+  under the contact, 3 blocks deep into the soft bed, 1.5–2.5 high and
+  8–22 long. It carves only rock softer than ADR-0030's resistant beds
+  and harder than loose sediment (`carves`), so the caprock stays as its
+  roof.
+- The caprock is **relative**, as ADR-0030's is: an absolute rule (a
+  resistant bed over a soft one) found a handful in the default world,
+  since most risers are sandstone on shale or limestone on marl.
+- A chunk column asks for shelters only where its own relief is 4 blocks
+  or more, so flat land pays nothing.
+- Default world: 115 shelters in three 4 km windows (48 km²), every one
+  carving its middle chunk, 112 open at the face.
+- Test: `rock_shelters_lie_under_caprock` (criterion 4). The fingerprint
+  hashes six chunks at shelters; checked to change with their depth.
+- Instruments: `cave_map` draws shelters yellow; `cross_section` cuts
+  them; the readout says "rock shelter".
+- **Not built: sea caves.** The coasts have no cliffs to cut them in:
+  M14/M15's coasts are graded to the sea, and 96% of shore columns stand
+  no more than 1 block above the sea 8 blocks inland. A sea cave there
+  would be a hole in the beach. They need rocky, cliffed coasts first,
+  which belongs with the coastal landforms (carried forward; the owner
+  to place it).
 

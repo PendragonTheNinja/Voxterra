@@ -28,13 +28,33 @@ use crate::landform::KarstForm;
 use crate::{Generator, climate};
 
 /// Whether a part of a cave may be carved in a rock: lava tubes in
-/// basalt, the rest where water dissolves it.
+/// basalt; rock shelters in rock softer than a resistant bed (and not
+/// loose sediment); the rest where water dissolves it.
 pub fn carves(part: Part, rock: BlockId) -> bool {
     match part {
         Part::LavaTube => rock == r::BASALT,
+        Part::RockShelter => {
+            let e = crate::geology::erodibility(rock, 1.0);
+            e > crate::drainage::RESISTANT && e < 4.0
+        }
         _ => soluble(rock),
     }
 }
+
+/// The eight directions a site looks along, unit steps.
+const EIGHT: [(f64, f64); 8] = {
+    const D: f64 = std::f64::consts::FRAC_1_SQRT_2;
+    [
+        (1.0, 0.0),
+        (D, D),
+        (0.0, 1.0),
+        (-D, D),
+        (-1.0, 0.0),
+        (-D, -D),
+        (0.0, -1.0),
+        (D, -D),
+    ]
+};
 
 /// Whether water dissolves caves out of a rock (`docs/geology.md` §11):
 /// limestone, dolostone and marble; gypsum and salt.
@@ -109,6 +129,15 @@ const TUBE_SEGMENTS: usize = 24;
 const TUBE_TURN: f64 = 0.35;
 /// The share of a tube's nodes where its roof has fallen in.
 const TUBE_SKYLIGHT: f64 = 0.2;
+/// Rock shelters (task 5): a lattice of candidate sites, the share that
+/// hold one, the least rise of a riser over 5 blocks, and a shelter's
+/// depth into the hill, height and length along the cliff.
+const SHELTER_CELL: i64 = 40;
+const SHELTER_SHARE: f64 = 1.0;
+const SHELTER_RISE: i64 = 6;
+const SHELTER_DEPTH: f64 = 3.0;
+const SHELTER_HEIGHT: (f64, f64) = (1.5, 2.5);
+const SHELTER_LENGTH: (f64, f64) = (8.0, 22.0);
 const SALT: u64 = 0xCA7E_0019;
 const TUBE_SALT: u64 = 0x7B0E_0019;
 
@@ -122,6 +151,9 @@ pub enum Part {
     Spring,
     /// A lava tube under a basalt shield's flank (task 4).
     LavaTube,
+    /// A rock shelter: soft rock worn back under a hard bed in a cliff
+    /// (task 5).
+    RockShelter,
 }
 
 impl Part {
@@ -132,6 +164,7 @@ impl Part {
             Part::Shaft => "shaft",
             Part::Spring => "spring passage",
             Part::LavaTube => "lava tube",
+            Part::RockShelter => "rock shelter",
         }
     }
 }
@@ -319,6 +352,125 @@ impl Caves {
                     });
                 }
             }
+        }
+        shapes
+    }
+
+    /// A hash in `[0, 1)` for a site of one of the near-surface
+    /// lattices (`cell` blocks, `salt` its kind).
+    fn site_hash(&self, cell: i64, salt: u64, i: i64, j: i64, n: u64) -> f64 {
+        let (nx, nz) = ((self.size.0 / cell).max(1), (self.size.1 / cell).max(1));
+        let (li, lj) = (i.rem_euclid(nx) as u64, j.rem_euclid(nz) as u64);
+        let v = mix64(self.seed ^ salt ^ (li << 32) ^ lj ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        (v >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// The sites of a near-surface lattice whose shapes could reach the
+    /// box, grown by `reach`: their cell, and column.
+    fn sites(
+        &self,
+        cell: i64,
+        salt: u64,
+        share: f64,
+        reach: i64,
+        (x0, z0, x1, z1): (i64, i64, i64, i64),
+    ) -> Vec<(i64, i64, i64, i64)> {
+        let (cw, ch) = (
+            self.size.0 as f64 / (self.size.0 / cell).max(1) as f64,
+            self.size.1 as f64 / (self.size.1 / cell).max(1) as f64,
+        );
+        let i0 = ((x0 - reach) as f64 / cw).floor() as i64;
+        let i1 = ((x1 + reach) as f64 / cw).floor() as i64;
+        let j0 = ((z0 - reach) as f64 / ch).floor() as i64;
+        let j1 = ((z1 + reach) as f64 / ch).floor() as i64;
+        let mut out = Vec::new();
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                if self.site_hash(cell, salt, i, j, 0) >= share {
+                    continue;
+                }
+                let x = ((i as f64 + 0.15 + 0.7 * self.site_hash(cell, salt, i, j, 1)) * cw) as i64;
+                let z = ((j as f64 + 0.15 + 0.7 * self.site_hash(cell, salt, i, j, 2)) * ch) as i64;
+                out.push((i, j, x, z));
+            }
+        }
+        out
+    }
+
+    /// Rock shelters that could reach the box (ADR-0031 §5): where a site
+    /// at a riser's foot has a resistant bed over a softer one in the
+    /// riser, a notch in the soft bed under the hard bed's base, along the
+    /// cliff, a few blocks deep.
+    pub fn shelters_near(&self, g: &Generator, x0: i64, z0: i64, x1: i64, z1: i64) -> Vec<Shape> {
+        let reach = SHELTER_LENGTH.1 as i64 / 2 + 12;
+        let mut shapes = Vec::new();
+        for (i, j, x, z) in self.sites(
+            SHELTER_CELL,
+            SALT ^ 0x5E1,
+            SHELTER_SHARE,
+            reach,
+            (x0, z0, x1, z1),
+        ) {
+            let h = g.surface_height(x, z);
+            if h <= vox_core::SEA_LEVEL_BLOCKS + 2 {
+                continue;
+            }
+            // Uphill: the steepest of eight directions, 5 blocks out.
+            let (rise, (dx, dz)) = EIGHT
+                .iter()
+                .map(|&(dx, dz)| {
+                    let up = g.surface_height(
+                        x + (dx * 5.0).round() as i64,
+                        z + (dz * 5.0).round() as i64,
+                    );
+                    (up - h, (dx, dz))
+                })
+                .max_by_key(|&(rise, _)| rise)
+                .expect("eight");
+            if rise < SHELTER_RISE {
+                continue;
+            }
+            // The contact in the riser: a caprock on a bed at least twice as
+            // erodible (ADR-0030's caprock is relative too).
+            let (ux, uz) = (x + (dx * 5.0).round() as i64, z + (dz * 5.0).round() as i64);
+            let strata = g.geology().strata(g.elevation(), ux, uz);
+            let contact = (h + 3..h + rise - 1).rev().find(|&c| {
+                let (hard, soft) = (strata.rock(c), strata.rock(c - 1));
+                let (eh, es) = (
+                    crate::geology::erodibility(hard, 1.0),
+                    crate::geology::erodibility(soft, 1.0),
+                );
+                carves(Part::RockShelter, soft) && es >= 2.0 * eh
+            });
+            let Some(c) = contact else {
+                continue;
+            };
+            // The face: the first column uphill whose ground reaches the
+            // hard bed.
+            let Some(f) = (1..=5).find(|&k| {
+                g.surface_height(
+                    x + (dx * k as f64).round() as i64,
+                    z + (dz * k as f64).round() as i64,
+                ) >= c
+            }) else {
+                continue;
+            };
+            let hs = |n| self.site_hash(SHELTER_CELL, SALT ^ 0x5E1, i, j, n);
+            let rv = SHELTER_HEIGHT.0 + (SHELTER_HEIGHT.1 - SHELTER_HEIGHT.0) * hs(3);
+            let half = (SHELTER_LENGTH.0 + (SHELTER_LENGTH.1 - SHELTER_LENGTH.0) * hs(4)) / 2.0;
+            let (fx, fz) = (
+                x as f64 + 0.5 + dx * (f as f64 + 0.5),
+                z as f64 + 0.5 + dz * (f as f64 + 0.5),
+            );
+            let y = c as f64 - rv;
+            shapes.push(Shape {
+                a: [fx - dz * half, y, fz + dx * half],
+                b: [fx + dz * half, y, fz - dx * half],
+                rh: SHELTER_DEPTH,
+                rv,
+                part: Part::RockShelter,
+                level: 0,
+            });
         }
         shapes
     }
@@ -892,6 +1044,74 @@ mod world_tests {
         assert!(
             carved > 1_000 && skylights > 0,
             "{carved} carved, {skylights} skylights"
+        );
+    }
+
+    /// Rock shelters (M19 criterion 4): each is a notch in a soft bed
+    /// under a caprock at least half as erodible, in a riser, carved only
+    /// in the soft bed and under the ground, and open to the air at the
+    /// cliff's face.
+    #[test]
+    fn rock_shelters_lie_under_caprock() {
+        let g = Generator::new(0x7e22ac0de, WorldShape::DEFAULT);
+        let mut shelters = Vec::new();
+        for (x, z) in [(37_600, 15_200), (128_000, 38_000), (30_000, 0)] {
+            shelters.extend(g.caves.shelters_near(&g, x, z, x + 4_000, z + 4_000));
+        }
+        let tallies: Vec<(usize, bool)> = shelters
+            .par_iter()
+            .map(|s| {
+                let mid = [(s.a[0] + s.b[0]) / 2.0, s.a[1], (s.a[2] + s.b[2]) / 2.0];
+                let pos = ChunkPos::new(
+                    (mid[0] as i64) >> 5,
+                    (mid[1] as i64) >> 5,
+                    (mid[2] as i64) >> 5,
+                );
+                let (cut, plain) = (g.generate_chunk(pos), g.generate_uncarved(pos));
+                let o = pos.origin();
+                let (mut n, mut open) = (0, false);
+                for p in LocalPos::iter() {
+                    if cut.get(p) == plain.get(p) {
+                        continue;
+                    }
+                    let (wx, wy, wz) = (
+                        o.x + i64::from(p.x()),
+                        o.y + i64::from(p.y()),
+                        o.z + i64::from(p.z()),
+                    );
+                    if g.cave_at(wx, wy, wz)
+                        .is_none_or(|c| c.0 != Part::RockShelter)
+                    {
+                        continue;
+                    }
+                    n += 1;
+                    let strata = g.geology().strata(g.elevation(), wx, wz);
+                    let (rock, top) = (strata.rock(wy), (s.a[1] + s.rv).round() as i64);
+                    assert!(
+                        carves(Part::RockShelter, rock),
+                        "({wx}, {wy}, {wz}) {rock:?}"
+                    );
+                    assert!(wy < top, "({wx}, {wy}, {wz}) over the shelter's roof {top}");
+                    assert!(
+                        wy <= g.ground(wx, wz).0.height,
+                        "({wx}, {wy}, {wz}) over the ground"
+                    );
+                    open |= [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                        .iter()
+                        .any(|&(dx, dz)| g.ground(wx + dx, wz + dz).0.height < wy);
+                }
+                (n, open)
+            })
+            .collect();
+        let carved = tallies.iter().filter(|t| t.0 > 0).count();
+        let open = tallies.iter().filter(|t| t.1).count();
+        eprintln!(
+            "{} shelters, {carved} carved in their middle chunk, {open} open",
+            shelters.len()
+        );
+        assert!(
+            carved >= 30 && open * 2 >= carved,
+            "{carved} carved, {open} open"
         );
     }
 

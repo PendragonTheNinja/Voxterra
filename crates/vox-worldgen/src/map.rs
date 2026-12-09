@@ -1978,8 +1978,9 @@ mod geology_map {
     /// vox-worldgen --release cave_map -- --ignored --nocapture`;
     /// `WIN=x,z,size`, `WIN_PX`). Over the ground's hillshade, each
     /// passage, chamber and shaft by its level: the present water table's
-    /// blue, the older levels above it green, amber and red; shafts white.
-    /// Shapes, not carved blocks: a shape carves only its soluble rock.
+    /// blue, the older levels above it green, amber and red; shafts white;
+    /// spring passages cyan, lava tubes dark red, rock shelters yellow.
+    /// Shapes, not carved blocks: a shape carves only its own rock.
     #[test]
     #[ignore]
     fn cave_map() {
@@ -2003,6 +2004,7 @@ mod geology_map {
         let started = std::time::Instant::now();
         let mut shapes = g.caves.shapes_near(&g, x0, z0, x0 + size, z0 + size);
         shapes.extend(g.caves.tubes_near(&g, x0, z0, x0 + size, z0 + size));
+        shapes.extend(g.caves.shelters_near(&g, x0, z0, x0 + size, z0 + size));
         let heights: Vec<i64> = (0..px * px)
             .into_par_iter()
             .map(|k| {
@@ -2030,6 +2032,7 @@ mod geology_map {
                 (Part::Shaft, _) => [255, 255, 255],
                 (Part::Spring, _) => [0, 235, 235],
                 (Part::LavaTube, _) => [160, 0, 0],
+                (Part::RockShelter, _) => [255, 230, 0],
                 (_, 0) => [40, 120, 255],
                 (_, 1) => [40, 200, 80],
                 (_, 2) => [250, 180, 30],
@@ -2101,8 +2104,12 @@ mod geology_map {
             }
         }
         let springs = shapes.iter().filter(|s| s.part == Part::Spring).count() / 2;
+        let shelters = shapes
+            .iter()
+            .filter(|s| s.part == Part::RockShelter)
+            .count();
         println!(
-            "{springs} karst spring passages, {} contact springs",
+            "{springs} karst spring passages, {} contact springs, {shelters} rock shelters",
             seeps.len()
         );
         println!(
@@ -2310,6 +2317,7 @@ mod geology_map {
         let (bx0, bz0, bx1, bz1) = (x0.min(x1), z0.min(z1), x0.max(x1), z0.max(z1));
         let mut caves = g.caves.shapes_near(&g, bx0, bz0, bx1, bz1);
         caves.extend(g.caves.tubes_near(&g, bx0, bz0, bx1, bz1));
+        caves.extend(g.caves.shelters_near(&g, bx0, bz0, bx1, bz1));
         for (i, &(x, z)) in samples.iter().enumerate() {
             let units = g.units(x, z);
             let prov = super::geology_map::province_rgb(units.province);

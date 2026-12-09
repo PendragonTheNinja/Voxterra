@@ -201,3 +201,12 @@ roof happens to be thinnest but explicit: at a fifth of the nodes a short
 shaft up through the roof, so each tube has some. Flood basalts' tubes
 are not built yet.
 
+## As built: task 5 (2026-12-09, version 40)
+
+Rock shelters as §5, with the caprock relative (a bed at least twice as
+erodible under it, as ADR-0030's caprock): a hollow 3 deep, 1.5–2.5 high
+and 8–22 long along a riser at least 6 high, under the contact, carved
+only in the soft bed. About 2.4 a square kilometre in the windows
+tested. Sea caves are not built: the coasts are graded to the sea, with
+no cliff to cut, so they wait for cliffed coasts.
+

@@ -224,3 +224,9 @@ Two cautions when using the sandbox `rustfmt`:
    `vox-core/src/lib.rs`, 2026-09-24). When verifying the remote against a
    handoff, a formatting-only diff is expected — check that the code is
    identical, not the bytes.
+
+## `approx_constant` (M19 task 5)
+
+A literal close to a `std::f64::consts` value (`0.7071` for a diagonal
+unit step) is refused. Use the constant (`FRAC_1_SQRT_2`); note that it
+changes the value slightly, so a terrain fingerprint may move with it.

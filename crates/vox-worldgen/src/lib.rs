@@ -679,7 +679,10 @@ pub enum DrainageSource {
 ///   valley sides where an aquifer rests on an aquitard, in wet climates.
 ///   39 — M19 task 4: lava tubes (ADR-0031 §5) under basalt shields'
 ///   flanks, from near the summit down the slope, with skylights.
-pub const GENERATOR_VERSION: u32 = 39;
+///   40 — M19 task 5: rock shelters (ADR-0031 §5), hollows under a
+///   caprock where a softer bed beneath it is cut back; sea caves
+///   deferred until coasts have cliffs.
+pub const GENERATOR_VERSION: u32 = 40;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -893,6 +896,17 @@ impl Generator {
                 .near_volcano(&self.elevation, x0 + n / 2, z0 + n / 2)
             {
                 shapes.extend(self.caves.tubes_near(self, x0, z0, x0 + n, z0 + n));
+            }
+            // Rock shelters (task 5): only where the chunk column has
+            // relief.
+            let (lo, hi) = ground
+                .cells
+                .iter()
+                .fold((i64::MAX, i64::MIN), |(lo, hi), (s, _)| {
+                    (lo.min(s.height), hi.max(s.height))
+                });
+            if hi - lo >= 4 {
+                shapes.extend(self.caves.shelters_near(self, x0, z0, x0 + n, z0 + n));
             }
             shapes
                 .into_iter()
@@ -5417,12 +5431,15 @@ mod tests {
             .take(4);
         // And lava tubes on a shield (task 4).
         let tubes = g.caves.tubes_near(&g, 110_000, 7_000, 113_000, 9_500);
+        // And rock shelters under caprock (task 5).
+        let shelters = g.caves.shelters_near(&g, 39_000, 15_500, 42_000, 18_500);
         for shape in caves
             .iter()
             .step_by(11)
             .take(12)
             .chain(springs)
             .chain(tubes.iter().step_by(7).take(6))
+            .chain(shelters.iter().step_by(5).take(6))
         {
             let c = |k: usize| (shape.a[k].floor() as i64) >> 5;
             let chunk = g.generate_chunk(ChunkPos::new(c(0), c(1), c(2)));
@@ -5511,7 +5528,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (39, 0x4ed5_8191_5310_74ed);
+        const PINNED: (u32, u64) = (40, 0x9108_816a_1043_f4df);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

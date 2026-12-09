@@ -359,8 +359,9 @@ belongs in the milestone's retrospective.*
   (budget ~15%), the place to win it back being the column's strata.
   Milestone 19, *Caves and Groundwater*
   (`docs/milestones/19-caves-and-groundwater.md`, ADR-0031 proposed), is
-  in progress: the water table (task 1) and solution caves (task 2,
-  v37) are built.
+  in progress: the water table (task 1), solution caves (task 2, v37),
+  springs (3, v38), lava tubes (4, v39) and rock shelters (5, v40) are
+  built; sea caves wait for cliffed coasts (the coasts are graded flat).
 - **Open decision records:** ADR-0022 (relight and mesh off the frame) is
   proposed and its gate is met: the passes hold the frame thread ~320 ms
   of every sprinting second, and the 1% low is 72–77 fps against a median
