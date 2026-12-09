@@ -677,7 +677,9 @@ pub enum DrainageSource {
 ///   the present level to the river, lake or sea that sets its base
 ///   level, open where a valley side cuts them; contact springs: pools on
 ///   valley sides where an aquifer rests on an aquitard, in wet climates.
-pub const GENERATOR_VERSION: u32 = 38;
+///   39 — M19 task 4: lava tubes (ADR-0031 §5) under basalt shields'
+///   flanks, from near the summit down the slope, with skylights.
+pub const GENERATOR_VERSION: u32 = 39;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -870,22 +872,29 @@ impl Generator {
     /// ground, so most of the world never asks the lattice.
     fn column_caves<'a>(&self, ground: &'a ColumnGround, cx: i64, cz: i64) -> &'a [caves::Shape] {
         ground.caves.get_or_init(|| {
+            let n = CHUNK_SIZE as i64;
+            let (x0, z0) = (cx * n, cz * n);
+            let (x1, z1) = ((x0 + n) as f64, (z0 + n) as f64);
+            let mut shapes = Vec::new();
             let strata = self.column_strata(ground, cx, cz);
-            let any = strata.iter().zip(ground.cells.iter()).any(|(st, (s, _))| {
+            let soluble = strata.iter().zip(ground.cells.iter()).any(|(st, (s, _))| {
                 let mut found = false;
                 st.runs(s.height - CAVE_DEPTH, s.height, |_, _, rock| {
                     found |= caves::soluble(rock);
                 });
                 found
             });
-            if !any {
-                return Box::new([]);
+            if soluble {
+                shapes = self.caves.shapes_near(self, x0, z0, x0 + n, z0 + n);
             }
-            let n = CHUNK_SIZE as i64;
-            let (x0, z0) = (cx * n, cz * n);
-            let (x1, z1) = ((x0 + n) as f64, (z0 + n) as f64);
-            self.caves
-                .shapes_near(self, x0, z0, x0 + n, z0 + n)
+            // Lava tubes (task 4), only under a volcano.
+            if self
+                .geology()
+                .near_volcano(&self.elevation, x0 + n / 2, z0 + n / 2)
+            {
+                shapes.extend(self.caves.tubes_near(self, x0, z0, x0 + n, z0 + n));
+            }
+            shapes
                 .into_iter()
                 .filter(|s| {
                     let (lo, hi) = s.bounds();
@@ -897,7 +906,8 @@ impl Generator {
 
     /// What a cave makes of a block, if one does (ADR-0031 §3–4): water at
     /// or below the column's water table, air above, where the block is in
-    /// a shape and its rock is soluble, at or below the ground.
+    /// a shape whose kind its rock takes ([`caves::carves`]), at or below the
+    /// ground.
     fn cave_block(
         &self,
         shapes: &[&caves::Shape],
@@ -914,7 +924,11 @@ impl Generator {
             return None;
         }
         let p = [wx as f64 + 0.5, wy as f64 + 0.5, wz as f64 + 0.5];
-        if !shapes.iter().any(|s| s.contains(p)) || !caves::soluble(strata.rock(wy)) {
+        let rock = strata.rock(wy);
+        if !shapes
+            .iter()
+            .any(|s| s.contains(p) && caves::carves(s.part, rock))
+        {
             return None;
         }
         let t = *table.get_or_insert_with(|| self.table_of(wx, wz, &g.0, &g.1));
@@ -5401,7 +5415,15 @@ mod tests {
             .iter()
             .filter(|s| s.part == caves::Part::Spring)
             .take(4);
-        for shape in caves.iter().step_by(11).take(12).chain(springs) {
+        // And lava tubes on a shield (task 4).
+        let tubes = g.caves.tubes_near(&g, 110_000, 7_000, 113_000, 9_500);
+        for shape in caves
+            .iter()
+            .step_by(11)
+            .take(12)
+            .chain(springs)
+            .chain(tubes.iter().step_by(7).take(6))
+        {
             let c = |k: usize| (shape.a[k].floor() as i64) >> 5;
             let chunk = g.generate_chunk(ChunkPos::new(c(0), c(1), c(2)));
             for pos in LocalPos::iter() {
@@ -5489,7 +5511,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (38, 0x6119_cd64_6675_6806);
+        const PINNED: (u32, u64) = (39, 0x4ed5_8191_5310_74ed);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

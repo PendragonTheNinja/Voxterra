@@ -27,6 +27,15 @@ use crate::elevation::mix64;
 use crate::landform::KarstForm;
 use crate::{Generator, climate};
 
+/// Whether a part of a cave may be carved in a rock: lava tubes in
+/// basalt, the rest where water dissolves it.
+pub fn carves(part: Part, rock: BlockId) -> bool {
+    match part {
+        Part::LavaTube => rock == r::BASALT,
+        _ => soluble(rock),
+    }
+}
+
 /// Whether water dissolves caves out of a rock (`docs/geology.md` §11):
 /// limestone, dolostone and marble; gypsum and salt.
 pub fn soluble(rock: BlockId) -> bool {
@@ -88,7 +97,20 @@ const SHAFT_RADIUS: (f64, f64) = (1.3, 2.6);
 const SPRING_SHARE: f64 = 0.5;
 const SPRING_REACH: f64 = 320.0;
 const SPRING_RADIUS: (f64, f64) = (1.5, 3.0);
+/// Lava tubes (task 4): how many a basalt shield's flanks hold, where
+/// they start and end (shares of its radius), their half-width, the rock
+/// over their roofs, and how far each segment of one turns, radians.
+const TUBES: (u64, u64) = (2, 5);
+const TUBE_START: f64 = 0.06;
+const TUBE_END: (f64, f64) = (0.4, 0.8);
+const TUBE_RADIUS: (f64, f64) = (1.5, 4.5);
+const TUBE_COVER: (f64, f64) = (1.0, 8.0);
+const TUBE_SEGMENTS: usize = 24;
+const TUBE_TURN: f64 = 0.35;
+/// The share of a tube's nodes where its roof has fallen in.
+const TUBE_SKYLIGHT: f64 = 0.2;
 const SALT: u64 = 0xCA7E_0019;
+const TUBE_SALT: u64 = 0x7B0E_0019;
 
 /// What part of a system a shape is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -98,6 +120,8 @@ pub enum Part {
     Shaft,
     /// The present level's way out to its spring (task 3).
     Spring,
+    /// A lava tube under a basalt shield's flank (task 4).
+    LavaTube,
 }
 
 impl Part {
@@ -107,6 +131,7 @@ impl Part {
             Part::Chamber => "chamber",
             Part::Shaft => "shaft",
             Part::Spring => "spring passage",
+            Part::LavaTube => "lava tube",
         }
     }
 }
@@ -169,6 +194,7 @@ pub struct Caves {
     nz: i64,
     cw: f64,
     ch: f64,
+    size: (i64, i64),
 }
 
 impl Caves {
@@ -181,7 +207,120 @@ impl Caves {
             nz,
             cw: shape.size_x() as f64 / nx as f64,
             ch: shape.size_z() as f64 / nz as f64,
+            size: (shape.size_x(), shape.size_z()),
         }
+    }
+
+    /// The lava tubes that could reach the box of blocks `x0..x1`,
+    /// `z0..z1` (any lap), in its frame (ADR-0031 §5): under the flanks of
+    /// basalt shields, a few from near each summit down its slope, each a
+    /// chain of capsules a few blocks under the ground, turning as a flow
+    /// does, ending where the ground stops falling; at some nodes the roof
+    /// has fallen in, a skylight.
+    pub fn tubes_near(&self, g: &Generator, x0: i64, z0: i64, x1: i64, z1: i64) -> Vec<Shape> {
+        let (cx, cz) = ((x0 + x1) / 2, (z0 + z1) / 2);
+        let pad = TUBE_RADIUS.1 + 2.0;
+        let mut shapes = Vec::new();
+        for v in g.geology().volcanoes_near(g.elevation(), cx, cz) {
+            if v.flow != r::BASALT || v.kind != crate::geology::VolcanoKind::Shield {
+                continue;
+            }
+            // Into the box's lap, the nearer way round.
+            let near = |d: i64, n: i64| (d + n / 2).rem_euclid(n) - n / 2;
+            let vx = (cx + near(v.x - cx, self.size.0)) as f64;
+            let vz = (cz + near(v.z - cz, self.size.1)) as f64;
+            let reach = f64::from(v.radius) * TUBE_END.1 + pad;
+            if vx + reach < x0 as f64
+                || vx - reach > x1 as f64
+                || vz + reach < z0 as f64
+                || vz - reach > z1 as f64
+            {
+                continue;
+            }
+            let hv = |t: u64, n: u64| {
+                let k = mix64(
+                    self.seed
+                        ^ TUBE_SALT
+                        ^ ((v.x as u64) << 32)
+                        ^ (v.z as u64)
+                        ^ (t * 64 + n).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                );
+                (k >> 11) as f64 / (1u64 << 53) as f64
+            };
+            let radius = f64::from(v.radius);
+            let count = TUBES.0 + (hv(0, 0) * (TUBES.1 - TUBES.0 + 1) as f64) as u64;
+            for t in 1..=count {
+                let d0 = f64::from(v.crater).max(radius * TUBE_START) + 8.0;
+                let d1 = radius * (TUBE_END.0 + (TUBE_END.1 - TUBE_END.0) * hv(t, 1));
+                let mut angle = std::f64::consts::TAU * hv(t, 2);
+                let rh = TUBE_RADIUS.0 + (TUBE_RADIUS.1 - TUBE_RADIUS.0) * hv(t, 3);
+                let rv = rh * 0.7;
+                // Its path in plan first, cheaply; the ground only if it
+                // comes near the box.
+                // A flow's heading wanders, pulled back toward straight
+                // down the slope (away from the summit).
+                let step = (d1 - d0) / TUBE_SEGMENTS as f64;
+                let mut at = (vx + d0 * angle.cos(), vz + d0 * angle.sin());
+                let mut path = vec![at];
+                for k in 1..=TUBE_SEGMENTS {
+                    let down = (at.1 - vz).atan2(at.0 - vx);
+                    let off = (angle - down + std::f64::consts::PI)
+                        .rem_euclid(std::f64::consts::TAU)
+                        - std::f64::consts::PI;
+                    angle += TUBE_TURN * (2.0 * hv(t, 10 + k as u64) - 1.0) - 0.3 * off;
+                    at = (at.0 + step * angle.cos(), at.1 + step * angle.sin());
+                    path.push(at);
+                }
+                let (mut lo, mut hi) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+                for &(x, z) in &path {
+                    lo = (lo.0.min(x), lo.1.min(z));
+                    hi = (hi.0.max(x), hi.1.max(z));
+                }
+                if hi.0 + pad < x0 as f64
+                    || lo.0 - pad > x1 as f64
+                    || hi.1 + pad < z0 as f64
+                    || lo.1 - pad > z1 as f64
+                {
+                    continue;
+                }
+                // Down the flank until the flow met the sea, or ground
+                // that does not fall (lava runs downhill).
+                let mut nodes: Vec<[f64; 3]> = Vec::new();
+                let mut last = i64::MAX;
+                for (k, &(x, z)) in path.iter().enumerate() {
+                    let ground = g.surface_height(x.floor() as i64, z.floor() as i64);
+                    if ground <= vox_core::SEA_LEVEL_BLOCKS + 2 || ground > last {
+                        break;
+                    }
+                    last = ground;
+                    let cover = TUBE_COVER.0 + (TUBE_COVER.1 - TUBE_COVER.0) * hv(t, 40 + k as u64);
+                    nodes.push([x, ground as f64 - cover - rv, z]);
+                    // A skylight: the roof fallen in over the tube.
+                    if k > 0 && hv(t, 80 + k as u64) < TUBE_SKYLIGHT {
+                        let r = rh.min(2.5);
+                        shapes.push(Shape {
+                            a: [x, ground as f64 - cover - rv, z],
+                            b: [x, ground as f64 + r, z],
+                            rh: r,
+                            rv: r,
+                            part: Part::LavaTube,
+                            level: 0,
+                        });
+                    }
+                }
+                for w in nodes.windows(2) {
+                    shapes.push(Shape {
+                        a: w[0],
+                        b: w[1],
+                        rh,
+                        rv,
+                        part: Part::LavaTube,
+                        level: 0,
+                    });
+                }
+            }
+        }
+        shapes
     }
 
     /// A hash in `[0, 1)` for a cell (any lap) and a purpose.
@@ -670,6 +809,90 @@ mod world_tests {
         }
         eprintln!("{} spring passages, {open} open", springs.len());
         assert!(open >= 5, "{open} of {} springs open", springs.len());
+    }
+
+    /// Lava tubes (M19 criterion 4): under the flanks of basalt shields on
+    /// land, every carved block of one is basalt at or under the ground, its
+    /// water only at or below the table; some roofs are open (skylights).
+    #[test]
+    fn lava_tubes_only_in_basalt_under_shields() {
+        let g = Generator::new(0x7e22ac0de, WorldShape::DEFAULT);
+        let shields: Vec<_> = g
+            .geology()
+            .all_volcanoes(g.elevation())
+            .into_iter()
+            .filter(|v| {
+                v.kind == crate::geology::VolcanoKind::Shield
+                    && v.flow == r::BASALT
+                    && v.foot + v.height > (SEA_LEVEL_BLOCKS + 100) as f32
+            })
+            .take(3)
+            .collect();
+        assert!(!shields.is_empty(), "no basalt shield on land");
+        let (mut tubes, mut carved, mut skylights) = (0, 0, 0);
+        for v in &shields {
+            let r = v.radius as i64;
+            let shapes = g.caves.tubes_near(&g, v.x - r, v.z - r, v.x + r, v.z + r);
+            tubes += shapes.len();
+            let mut chunks: Vec<ChunkPos> = shapes
+                .iter()
+                .step_by(5)
+                .map(|s| {
+                    ChunkPos::new(
+                        (s.a[0] as i64) >> 5,
+                        (s.a[1] as i64) >> 5,
+                        (s.a[2] as i64) >> 5,
+                    )
+                })
+                .collect();
+            chunks.sort_by_key(|p| (p.x, p.y, p.z));
+            chunks.dedup();
+            let counts: Vec<(usize, usize)> = chunks
+                .par_iter()
+                .map(|&pos| {
+                    let (cut, plain) = (g.generate_chunk(pos), g.generate_uncarved(pos));
+                    let o = pos.origin();
+                    let (mut n, mut sky) = (0, 0);
+                    for p in LocalPos::iter() {
+                        if cut.get(p) == plain.get(p) {
+                            continue;
+                        }
+                        let (wx, wy, wz) = (
+                            o.x + i64::from(p.x()),
+                            o.y + i64::from(p.y()),
+                            o.z + i64::from(p.z()),
+                        );
+                        let (s, _) = g.ground(wx, wz);
+                        let rock = g.geology().strata(g.elevation(), wx, wz).rock(wy);
+                        assert!(wy <= s.height, "({wx}, {wy}, {wz}) over the ground");
+                        if g.cave_at(wx, wy, wz).is_some_and(|c| c.0 == Part::LavaTube) {
+                            assert_eq!(rock, r::BASALT, "({wx}, {wy}, {wz})");
+                        }
+                        if cut.get(p) == blocks::WATER {
+                            assert!(wy <= g.water_table(wx, wz), "({wx}, {wy}, {wz}) water");
+                        }
+                        n += 1;
+                        sky += usize::from(wy == s.height);
+                    }
+                    (n, sky)
+                })
+                .collect();
+            for (n, sky) in counts {
+                carved += n;
+                skylights += sky;
+            }
+        }
+        for v in &shields {
+            eprintln!("shield at ({}, {}), radius {}", v.x, v.z, v.radius);
+        }
+        eprintln!(
+            "{} shields, {tubes} tube segments, {carved} blocks carved, {skylights} open to the sky",
+            shields.len()
+        );
+        assert!(
+            carved > 1_000 && skylights > 0,
+            "{carved} carved, {skylights} skylights"
+        );
     }
 
     /// Caves need a reason (M19 criteria 4 and 5): in chunks through the

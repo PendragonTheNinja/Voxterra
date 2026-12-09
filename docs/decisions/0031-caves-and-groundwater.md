@@ -190,3 +190,14 @@ point but the bench's fixed sites, and there is no fall damage.
   on every side) sets the table at its own columns, as every water body
   does. Criterion 6's "no spring stands above the water table" holds in
   that sense: at no column is the table below the water standing there.
+
+## As built: task 4 (2026-12-09, version 39)
+
+As §5 for shields: two to five tubes a basalt shield, from the summit
+down the flank in segments whose heading wanders and is pulled downslope,
+ending where the ground stops falling or at the sea, 1–8 blocks under the
+ground, 3–9 wide; carved only in basalt. Skylights are not where the
+roof happens to be thinnest but explicit: at a fifth of the nodes a short
+shaft up through the roof, so each tube has some. Flood basalts' tubes
+are not built yet.
+

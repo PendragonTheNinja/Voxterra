@@ -2001,7 +2001,8 @@ mod geology_map {
         let (x0, z0) = (cx - size / 2, cz - size / 2);
         let per = size as f64 / px as f64;
         let started = std::time::Instant::now();
-        let shapes = g.caves.shapes_near(&g, x0, z0, x0 + size, z0 + size);
+        let mut shapes = g.caves.shapes_near(&g, x0, z0, x0 + size, z0 + size);
+        shapes.extend(g.caves.tubes_near(&g, x0, z0, x0 + size, z0 + size));
         let heights: Vec<i64> = (0..px * px)
             .into_par_iter()
             .map(|k| {
@@ -2028,6 +2029,7 @@ mod geology_map {
             match (part, level) {
                 (Part::Shaft, _) => [255, 255, 255],
                 (Part::Spring, _) => [0, 235, 235],
+                (Part::LavaTube, _) => [160, 0, 0],
                 (_, 0) => [40, 120, 255],
                 (_, 1) => [40, 200, 80],
                 (_, 2) => [250, 180, 30],
@@ -2305,9 +2307,9 @@ mod geology_map {
         let mut img = vec![0u8; px * rows * 3];
         let mut legend: BTreeMap<&'static str, [u8; 3]> = BTreeMap::new();
         // Caves (M19): the shapes along the line, and the water table.
-        let caves = g
-            .caves
-            .shapes_near(&g, x0.min(x1), z0.min(z1), x0.max(x1), z0.max(z1));
+        let (bx0, bz0, bx1, bz1) = (x0.min(x1), z0.min(z1), x0.max(x1), z0.max(z1));
+        let mut caves = g.caves.shapes_near(&g, bx0, bz0, bx1, bz1);
+        caves.extend(g.caves.tubes_near(&g, bx0, bz0, bx1, bz1));
         for (i, &(x, z)) in samples.iter().enumerate() {
             let units = g.units(x, z);
             let prov = super::geology_map::province_rgb(units.province);
@@ -2323,9 +2325,10 @@ mod geology_map {
             for row in 0..rows {
                 let y = hi as f64 - (row as f64 + 0.5) * per_row;
                 let wy = y.floor() as i64;
-                let cave = !here.is_empty()
-                    && here.iter().any(|s| s.contains([px_, wy as f64 + 0.5, pz_]))
-                    && crate::caves::soluble(units.at(wy).rock);
+                let rock = units.at(wy).rock;
+                let cave = here.iter().any(|s| {
+                    s.contains([px_, wy as f64 + 0.5, pz_]) && crate::caves::carves(s.part, rock)
+                });
                 let c = if wy > ground[i] {
                     if wy <= SEA_LEVEL_BLOCKS {
                         [60, 100, 170]

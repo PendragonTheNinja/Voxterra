@@ -1064,7 +1064,11 @@ impl App {
         }
         // And the cave the camera is in, if it is in one.
         let y = self.camera.position.y.floor() as i64;
-        if let Some((part, level)) = self.session.generator.cave_at(x, y, z) {
+        if let Some((vox_worldgen::caves::Part::LavaTube, _)) =
+            self.session.generator.cave_at(x, y, z)
+        {
+            table = format!("{table} | lava tube");
+        } else if let Some((part, level)) = self.session.generator.cave_at(x, y, z) {
             let level = if level == 0 {
                 "the present water table's level".to_string()
             } else {

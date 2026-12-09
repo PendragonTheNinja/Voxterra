@@ -139,7 +139,8 @@ After M18 the world is solid below its surface:
 3. **Springs**: karst springs where active levels meet valleys, contact
    springs along aquifer outcrops. One generator version. **Built
    2026-12-09 (version 38).**
-4. **Lava tubes.** One generator version.
+4. **Lava tubes.** One generator version. **Built 2026-12-09 (version
+   39).**
 5. **Sea caves and rock shelters.** One generator version.
 6. **Every world, the LOD, the lighting in caves, the gallery, the
    retrospective draft.**
@@ -312,3 +313,37 @@ After M18 the world is solid below its surface:
   - `the_water_table_follows_the_ground` (task 1's test) still expected
     the table under the seabed; task 2 made it the sea's level, where the
     water stands. The test now says so (changed on purpose).
+
+## Task 4 as built (2026-12-09, `GENERATOR_VERSION` 39)
+
+- **Lava tubes** (`Caves::tubes_near`): two to five under each basalt
+  shield (M17's ocean islands and hotspot shields), each starting just
+  outside the summit crater and running down the flank to 40–80% of the
+  radius in 24 straight segments. Its heading wanders (up to 0.35 rad a
+  segment) and is pulled back toward straight down the slope; it ends
+  where the ground stops falling or reaches the sea. Each node lies 1–8
+  blocks of roof under the ground; the tube is 3–9 wide and 0.7 as high.
+  At a fifth of the nodes the roof has fallen in: a skylight, a short
+  shaft of the tube's width (at most 5) up through the ground.
+- **Carved only in basalt** (`caves::carves`): a tube that leaves the
+  pile, or meets a scoria parting, stops there. Water below the table as
+  in every cave (the table is far below on a shield's flanks).
+- A chunk column asks for tubes only where a volcano reaches it
+  (`near_volcano`, the lattice scan M17's cones use), so nothing else
+  pays for them.
+- Default world: three shields on land tested, 275 tube segments, 29 910
+  blocks carved, 231 of them open to the sky.
+- Test: `lava_tubes_only_in_basalt_under_shields` (criterion 4). The
+  fingerprint hashes six chunks along tubes; checked to change with their
+  cover.
+- Instruments: `cave_map` and `cross_section` draw tubes; the readout
+  says "lava tube".
+- **Not built: tubes in flood basalts.** Criterion 4 allows them and the
+  spec's *What it builds* names them; a flood-basalt province's plains
+  have no summit to flow from, and need a lattice of their own. Left for
+  task 6 or later.
+- Two first versions, caught on the cave map: tubes turned about the
+  summit rather than along their own heading, so each turn at a
+  kilometre out jumped a hundred blocks sideways (zigzags); and tubes ran
+  on from the summit onto higher land beside the shield, uphill.
+
