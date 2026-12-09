@@ -298,6 +298,17 @@ const STRIP_RISE: f32 = 80.0;
 /// was stripped of: a bed with none in reach is not layered ground (a
 /// pluton, a basement).
 const STRIP_COVER: i64 = 2_000;
+/// A bed that is not resistant caps the bed under it when it is at most
+/// this share as erodible (sandstone 1 over shale 2), and at least
+/// [`CAP_MIN`] blocks thick (M18 task 3).
+const CAPROCK_RATIO: f32 = 0.5;
+const CAP_MIN: i64 = 3;
+/// How far below a bed's top [`caprock_at`] looks for the bed under it.
+const CAP_LOOK: i64 = 400;
+/// How far below and above its base the mesa layer looks for a column's
+/// caprocks: a bench's tread below, the next above, a mesa's top up to the
+/// noise's deepest wall and its reach (M18 task 3).
+const CAP_SCAN: (i64, i64) = (130, 170);
 /// Half the span the readout measures a bed's dip over, in blocks.
 const DIP_STEP: i64 = 8;
 /// Bed dips (rise over run) dividing structural benches from cuestas
@@ -574,7 +585,11 @@ pub enum DrainageSource {
 ///   at most 40 blocks (faded on plains and toward the sea), before the
 ///   network: hard beds stand as cuestas, hogbacks and benches, dykes and
 ///   plutons proud of the rock round them.
-pub const GENERATOR_VERSION: u32 = 33;
+///   34 — M18 task 3: M15's landforms on their rock (ADR-0030 §4). Mesa
+///   tops are the tops of caprock beds (resistant, or at most half as
+///   erodible as the bed under), bench treads and risers run between
+///   them; inselbergs and tors stand only on plutonic or high-grade rock.
+pub const GENERATOR_VERSION: u32 = 34;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -1064,8 +1079,8 @@ impl Generator {
         f32,
     ) {
         let base = self.elevation.surface(wx, wz);
-        let (base, mut formed, part, flood) = self.mesa_layer(wx, wz, base);
-        let rock = self.rock(wx, wz, base);
+        let (base, mut formed, part, flood) = self.mesa_layer(wx, wz, base, strata);
+        let rock = self.rock(wx, wz, base, strata);
         let cone = self.geology().cone(&self.elevation, wx, wz, base.height);
         // Stripping to resistant beds (M18 task 2), under any deposit, on
         // ground no other landform has made its own: a mesa's, a dome's
@@ -1129,9 +1144,10 @@ impl Generator {
     /// and the rock-relief map.
     #[cfg(test)]
     pub(crate) fn strip_cut(&self, x: i64, z: i64) -> i64 {
-        let (base, _, part, _) = self.mesa_layer(x, z, self.elevation.surface(x, z));
+        let strata = OnceCell::new();
+        let (base, _, part, _) = self.mesa_layer(x, z, self.elevation.surface(x, z), &strata);
         if part.is_some()
-            || self.rock(x, z, base).is_some()
+            || self.rock(x, z, base, &strata).is_some()
             || self
                 .geology()
                 .cone(&self.elevation, x, z, base.height)
@@ -1190,7 +1206,13 @@ impl Generator {
     /// The inselberg or tor raising a column (M15 task 4), if any: from
     /// the weathering weight at each site's centre (and, for tors, a
     /// temperate upland's), asked only where a site's rock could reach.
-    fn rock(&self, wx: i64, wz: i64, base: elevation::Surface) -> Option<(f32, landform::Rock)> {
+    fn rock(
+        &self,
+        wx: i64,
+        wz: i64,
+        base: elevation::Surface,
+        strata: &OnceCell<geology::Strata>,
+    ) -> Option<(f32, landform::Rock)> {
         if base.height <= 0 {
             return None;
         }
@@ -1204,7 +1226,7 @@ impl Generator {
             return None;
         }
         let wobble = self.elevation.noise(wx, wz, &self.outline);
-        self.inselbergs.at(
+        let found = self.inselbergs.at(
             wx,
             wz,
             wobble,
@@ -1221,7 +1243,11 @@ impl Generator {
                 self.elevation
                     .noise(x.floor() as i64, z.floor() as i64, &self.grooves)
             },
-        )
+        )?;
+        // On its rock (M18 task 3, ADR-0030 §4): a dome or tor of massive
+        // granite or gneiss, never of bedded rock.
+        let strata = strata.get_or_init(|| self.geology().strata(&self.elevation, wx, wz));
+        bornhardt_rock(strata.rock(base.height)).then_some(found)
     }
 
     /// What the last ice age's ice left at a column (M15): an end moraine
@@ -1256,6 +1282,7 @@ impl Generator {
         wx: i64,
         wz: i64,
         base: elevation::Surface,
+        strata: &OnceCell<geology::Strata>,
     ) -> (
         elevation::Surface,
         elevation::Surface,
@@ -1290,7 +1317,18 @@ impl Generator {
             let dz = (self.elevation.height(wx, wz + SLOPE_STEP) as f32 - h) / SLOPE_STEP as f32;
             (dx * dx + dz * dz).sqrt()
         };
-        match self.mesas.at(&self.elevation, wx, wz, flood, h, slope) {
+        // Its caprocks (M18 task 3): mesa tops and bench treads are theirs.
+        let strata = strata.get_or_init(|| self.geology().strata(&self.elevation, wx, wz));
+        let tops = caprock_tops(
+            strata,
+            self.wetness(wx, wz, base.height),
+            base.height - CAP_SCAN.0,
+            base.height + CAP_SCAN.1,
+        );
+        match self
+            .mesas
+            .at(&self.elevation, wx, wz, flood, h, &tops, slope)
+        {
             Some((height, part)) => {
                 let mut s = base;
                 s.height = height.round() as i64;
@@ -1333,7 +1371,7 @@ impl Generator {
             if w.body == Body::Dry && !s.rock && self.ridges(wx, wz, base, w.near) >= 3 {
                 return Some("dissected hills");
             }
-            if let Some((_, r)) = self.rock(wx, wz, base) {
+            if let Some((_, r)) = self.rock(wx, wz, base, &OnceCell::new()) {
                 return Some(r.name());
             }
             if let Some((_, d)) = self.deposit(wx, wz, base) {
@@ -1985,6 +2023,55 @@ impl Generator {
         }
         (heights, tops, water, frozen, beds)
     }
+}
+
+/// Whether the bed at height `y` of a column is a caprock (M18 task 3,
+/// ADR-0030 §4 as amended): resistant itself, or at most
+/// [`CAPROCK_RATIO`] as erodible as the bed under it, and at least
+/// [`CAP_MIN`] thick, in the column's wetness (read at its base ground, so
+/// one column's beds are judged alike at every height). Sandstone over shale caps a mesa (Monument Valley's De Chelly
+/// over the Organ Rock) though neither is resistant on its own.
+#[cfg(test)]
+fn caprock_at(strata: &geology::Strata, wet: f32, y: i64) -> bool {
+    let mut runs = Vec::with_capacity(2);
+    strata.runs(y - CAP_LOOK, y, |low, _, rock| {
+        runs.push((low, geology::erodibility(rock, wet)));
+    });
+    let Some(&(low, e)) = runs.first() else {
+        return false;
+    };
+    y - low + 1 >= CAP_MIN
+        && (e <= drainage::RESISTANT || (runs.len() > 1 && e <= CAPROCK_RATIO * runs[1].1))
+}
+
+/// The tops of the caprock beds of a column between `lo` and `hi`,
+/// highest first, each at least [`CAP_MIN`] thick: where M15's mesa tops
+/// and bench treads may lie (M18 task 3). A bed that runs on above `hi`
+/// has no top here.
+fn caprock_tops(strata: &geology::Strata, wet: f32, lo: i64, hi: i64) -> Vec<i64> {
+    let mut tops = Vec::new();
+    let mut above: Option<(i64, i64, f32)> = None;
+    strata.runs(lo - CAP_LOOK, hi + 1, |low, high, rock| {
+        let e = geology::erodibility(rock, wet);
+        if let Some((a_low, a_high, a_e)) = above
+            && a_high <= hi
+            && a_high >= lo
+            && a_high - a_low + 1 >= CAP_MIN
+            && (a_e <= drainage::RESISTANT || a_e <= CAPROCK_RATIO * e)
+        {
+            tops.push(a_high);
+        }
+        above = Some((low, high, e));
+    });
+    tops
+}
+
+/// Rock that weathers into inselbergs and tors (ADR-0030 §4): plutonic,
+/// or high-grade metamorphic — massive, jointed, with no bedding to strip.
+fn bornhardt_rock(rock: BlockId) -> bool {
+    use vox_core::registry as r;
+    geology::rock_class(rock) == geology::RockClass::Plutonic
+        || matches!(rock, r::GNEISS | r::MIGMATITE | r::AMPHIBOLITE)
 }
 
 /// An LOD node's cells as [`Generator::lod_surface`] samples them: each
@@ -2801,6 +2888,63 @@ mod tests {
         }
     }
 
+    /// M15's landforms on their rock (M18 criterion 5): every mesa top is
+    /// the top of a caprock bed (one resistant, or at most half as
+    /// erodible as the bed under it), and every inselberg and tor stands
+    /// on plutonic or high-grade metamorphic rock, in every world.
+    #[test]
+    fn landforms_stand_on_their_rock() {
+        for (seed, shape) in [
+            (0x7e22ac0de, WorldShape::DEFAULT),
+            (11, WorldShape::new(65_536, 65_536).unwrap()),
+            (0xb0b, WorldShape::new(65_536, 65_536).unwrap()),
+        ] {
+            let g = Generator::new(seed, shape);
+            let _ = (g.climate(), g.process_map());
+            let (mut tops, mut rocks) = (0u32, 0u32);
+            let (mut bad_tops, mut bad_rocks) = (Vec::new(), Vec::new());
+            for z in (0..shape.size_z()).step_by(41) {
+                for x in (0..shape.size_x()).step_by(41) {
+                    let (base, f, part) = g.landformed(x, z);
+                    // A volcano's pile buries what lies under it.
+                    let buried = || g.geology().cone(&g.elevation, x, z, base.height).is_some();
+                    if part == Some(MesaPart::Top) && !buried() {
+                        tops += 1;
+                        let strata = g.geology().strata(&g.elevation, x, z);
+                        let wet = g.wetness(x, z, base.height);
+                        if !caprock_at(&strata, wet, f.height)
+                            || caprock_at(&strata, wet, f.height + 1)
+                        {
+                            bad_tops.push((x, z, f.height));
+                        }
+                    }
+                    if f.rock {
+                        rocks += 1;
+                        let rock = g.geology().strata(&g.elevation, x, z).rock(base.height);
+                        if !bornhardt_rock(rock) {
+                            bad_rocks.push((x, z));
+                        }
+                    }
+                }
+            }
+            eprintln!(
+                "seed {seed:#x}: {tops} mesa tops ({} off caprock), {rocks} domes and tors ({} off their rock)",
+                bad_tops.len(),
+                bad_rocks.len()
+            );
+            assert!(
+                bad_tops.is_empty(),
+                "seed {seed:#x}: {:?}",
+                &bad_tops[..bad_tops.len().min(6)]
+            );
+            assert!(
+                bad_rocks.is_empty(),
+                "seed {seed:#x}: {:?}",
+                &bad_rocks[..bad_rocks.len().min(6)]
+            );
+        }
+    }
+
     /// The stripping layer (M18 criterion 3): it never raises ground, never
     /// lowers it more than its depth, and where it stops short of that it
     /// stops on the top of a resistant bed, or at the ground where that is
@@ -3383,9 +3527,11 @@ mod tests {
         let shape = WorldShape::DEFAULT;
         let g = Generator::new(0x7e22ac0de, shape);
         let (mut domes, mut tallest) = (0u32, 0i64);
-        for j in 0..500i64 {
-            for i in 0..500i64 {
-                let (x, z) = (i * 409 + 3, j * 409 + 1);
+        // Finer than M15's 409-block grid: since M18 domes stand only on
+        // granite and gneiss, and are fewer.
+        for j in 0..1_500i64 {
+            for i in 0..1_500i64 {
+                let (x, z) = (i * 136 + 3, j * 136 + 1);
                 let name = g.landform(x, z);
                 if name != Some("inselberg") && name != Some("tor") {
                     continue;
@@ -4428,7 +4574,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (33, 0x14c4_9148_75ce_edf5);
+        const PINNED: (u32, u64) = (34, 0xcf44_2a6c_2375_3d74);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),
@@ -5164,7 +5310,9 @@ mod dome_tests {
     /// footprint, as a grid, and its tallest.
     fn domes(g: &Generator) -> Vec<(i64, i64, Vec<Vec<f32>>)> {
         let mut found: Vec<(i64, i64)> = Vec::new();
-        for z in (-12_000..12_000i64).step_by(97) {
+        // Since M18 domes stand only on granite and gneiss: a wider band
+        // of the tropics to find as many.
+        for z in (-30_000..30_000i64).step_by(97) {
             for x in (0..204_800i64).step_by(193) {
                 if g.landform(x, z) != Some("inselberg") {
                     continue;

@@ -123,7 +123,7 @@ the checklist will test *Landscape reflects rock*; today nothing can.
    33).**
 3. **M15's landforms on their rock**: mesa and bench treads at resistant
    beds' tops; inselbergs and tors on granite and gneiss. One generator
-   version.
+   version. **Built 2026-12-08 (version 34).**
 4. **Karst**: dolines and uvalas, pavement, cones and towers. New
    blocks only if needed (limestone pavement is the bed's own rock). One
    generator version.
@@ -235,4 +235,26 @@ the checklist will test *Landscape reflects rock*; today nothing can.
   behind M17's chunk-generation overage) is the lasting fix; the owner's
   bench decides whether it comes first. The drainage cache keeps every
   later load at ~50 ms.
+
+## Task 3 as built (2026-12-08, `GENERATOR_VERSION` 34)
+
+- **Caprock is relative** (ADR-0030 *As built: task 3* amends §4): a bed
+  at least 3 thick that is resistant, or at most half as erodible as the
+  bed under it, judged in the column's wetness at its base ground.
+- **Mesa tops** are the caprock top nearest M15's noise height (12 over
+  the base at least, within 45 of the noise's height); a column with none
+  is mesa country's floor. **Benches** tread on the caprock below and rise
+  to the next above (steps of 18–60; M15's step noise removed), so they
+  dip with the beds. **Inselbergs and tors** stand only on plutonic rock,
+  gneiss, migmatite or amphibolite.
+- Default world, a 41-block grid: mesa tops 99 327 → 17 514 (every one on
+  caprock); domes and tors 11 450 → 601. Every landform is still in every
+  world (`every_landform_in_every_world`).
+- Test: `landforms_stand_on_their_rock` (three worlds; columns under a
+  volcano's pile are skipped).
+- Earlier tests changed (criterion 8): `inselbergs_stand_on_weathered_plains`
+  samples a 136-block grid (was 409), and `domes_are_massifs_not_blobs`
+  searches 30 km either side of the equator (was 12): domes are rarer, not
+  different. The mesa unit tests give the layer synthetic caprocks every
+  23 or 37 blocks.
 

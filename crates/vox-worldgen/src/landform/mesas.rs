@@ -56,6 +56,10 @@ const THRESHOLD_WAVELENGTH: i64 = 6_000;
 /// blocks: walls 30–120 high, by a slow noise.
 const DEPTH: (f32, f32) = (30.0, 120.0);
 const DEPTH_WAVELENGTH: i64 = 4_000;
+/// A caprock's top stands at least this far over the base to make a mesa,
+/// and at most this far from the height the noise asks for (M18 task 3).
+const DEPTH_MIN: f32 = 12.0;
+const TOP_REACH: f32 = 45.0;
 /// A wall's profile, Monument Valley's (M15 task 6, after the owner's first
 /// look at version 22: "straight up, no real shape"): a sheer caprock cliff
 /// over a steep slope of the soft beds under it, over a talus apron. Each
@@ -75,13 +79,11 @@ const RAGGED: (f32, i64) = (0.025, 48);
 /// Where a way up is: the ramp noise above these (a smoothstep).
 const RAMP: (f32, f32) = (0.15, 0.45);
 const RAMP_WAVELENGTH: i64 = 450;
-/// Benches: step height range (blocks, rounded to whole beds), its noise,
-/// and a riser's width (blocks). Weight from which benches are full.
+/// Benches: the least step between two caprocks' treads (closer beds make
+/// one step) and the most (farther, no bench: a bench cuts at most one
+/// step, so the network finds no pits), blocks. Weight from which
+/// benches are full.
 const STEP: (f32, f32) = (18.0, 60.0);
-/// Slow: a level is a multiple of the step, so where the step changes the
-/// levels slide sideways, and faster than the plateau climbs they had
-/// squeezed risers into sheer drops.
-const STEP_WAVELENGTH: i64 = 20_000;
 /// A riser's width across, as a share of its height, and how far its edge
 /// wanders (blocks of height, through the ground's contours) and at what
 /// wavelength — slow, against the plateau's slope (a wobble that changed
@@ -101,7 +103,6 @@ pub struct Mesas {
     threshold: LandformNoise,
     depth: LandformNoise,
     ramp: LandformNoise,
-    step: LandformNoise,
 }
 
 /// Where on the layer a column stands (the readout's name).
@@ -138,7 +139,6 @@ impl Mesas {
             threshold: n(THRESHOLD_WAVELENGTH, 0xE5_0003),
             depth: n(DEPTH_WAVELENGTH, 0xE5_0004),
             ramp: n(RAMP_WAVELENGTH, 0xE5_0005),
-            step: n(STEP_WAVELENGTH, 0xE5_0006),
         }
     }
 
@@ -146,6 +146,14 @@ impl Mesas {
     /// base height and its base slope (blocks per block), and where on the
     /// layer it stands. `slope` is asked only where benches are cut.
     /// `None` where the layer does nothing.
+    ///
+    /// `tops` are the tops of the column's caprock beds near its ground,
+    /// highest first (M18 task 3, ADR-0030 §4): a mesa's top is the one
+    /// nearest the height the noise would have raised it to, within
+    /// [`TOP_REACH`] of it, and a bench's tread and the riser above it run
+    /// from one to the next. Without a caprock in reach there is no mesa,
+    /// and without one below and one above, no bench.
+    #[allow(clippy::too_many_arguments)]
     pub fn at(
         &self,
         e: &Elevation,
@@ -153,6 +161,7 @@ impl Mesas {
         z: i64,
         flood: f32,
         height: f32,
+        tops: &[i64],
         slope: impl FnOnce() -> f32,
     ) -> Option<(f32, MesaPart)> {
         if flood <= 0.0 {
@@ -164,7 +173,19 @@ impl Mesas {
             + MASK_FINE * e.noise(x, z, &self.mask[1]);
         let u = |n: &LandformNoise| 0.5 + 0.5 * e.noise(x, z, n);
         let threshold = THRESHOLD.0 + (THRESHOLD.1 - THRESHOLD.0) * u(&self.threshold);
-        let depth = dissect * (DEPTH.0 + (DEPTH.1 - DEPTH.0) * u(&self.depth));
+        let wanted = dissect * (DEPTH.0 + (DEPTH.1 - DEPTH.0) * u(&self.depth));
+        // The caprock nearest the height the noise asks for, at least
+        // DEPTH_MIN over the base: its top is the mesa's.
+        let cap = tops
+            .iter()
+            .map(|&t| t as f32)
+            .filter(|&t| t >= height + DEPTH_MIN)
+            .min_by(|a, b| {
+                (a - height - wanted)
+                    .abs()
+                    .total_cmp(&(b - height - wanted).abs())
+            })
+            .filter(|&t| wanted > 0.0 && (t - height - wanted).abs() <= TOP_REACH);
         let ramp = smoothstep(RAMP.0, RAMP.1, e.noise(x, z, &self.ramp));
         let wall = WALL_BAND.0 + (WALL_BAND.1 - WALL_BAND.0) * ramp;
         // Ragged only near an edge (the fine noise is not asked elsewhere).
@@ -180,7 +201,9 @@ impl Mesas {
         let steep = ((mask - slope_foot) / SLOPE_BAND).clamp(0.0, 1.0);
         let cliff = smoothstep(foot, threshold, mask);
         let standing = TALUS_SHARE * talus + SLOPE_SHARE * steep + CLIFF_SHARE * cliff;
-        let part = if standing >= 0.98 {
+        let part = if cap.is_none() {
+            MesaPart::Floor
+        } else if standing >= 0.98 {
             MesaPart::Top
         } else if standing > 0.02 {
             MesaPart::Talus
@@ -196,22 +219,46 @@ impl Mesas {
         let mut ground = height;
         let bench = smoothstep(BENCH_WEIGHT.0, BENCH_WEIGHT.1, flood);
         if bench > 0.0 {
-            // Not rounded to whole beds: where the step's noise crossed
-            // from one bed count to the next, every level jumped and the
-            // ground dropped a whole step in one column.
-            let step = STEP.0 + (STEP.1 - STEP.0) * u(&self.step);
             // Ragged edges: the terraces follow the ground's contours, so
             // they wander with it a few blocks.
             let wobble = WOBBLE.0 * e.noise(x, z, &self.wobble);
-            let level = ((ground + wobble) / step).floor() * step;
-            let f = (ground + wobble - level) / step;
-            // The riser's share of a step: RISER_PER_STEP of the step's
-            // height across, whatever the ground's slope.
-            let riser = (RISER_PER_STEP * slope().max(1e-3)).clamp(0.02, 0.6);
-            let g = ((f - (1.0 - riser)) / riser).clamp(0.0, 1.0);
-            let terraced = level + step * riser_profile(g);
-            ground += (terraced - ground) * bench;
+            let g = ground + wobble;
+            // A tread on the caprock below, its riser climbing to the one
+            // above: beds closer than STEP.0 make one step (the lower
+            // tread, the higher riser's top), as a thin bed's bench is
+            // worn away.
+            let mut below = None;
+            let mut above = None;
+            let mut last = f32::INFINITY;
+            for &t in tops {
+                let t = t as f32;
+                if last - t < STEP.0 {
+                    continue;
+                }
+                if t <= g {
+                    below = Some(t);
+                    break;
+                }
+                above = Some(t);
+                last = t;
+            }
+            if let (Some(level), Some(next)) = (below, above)
+                && next - level <= STEP.1
+            {
+                let step = next - level;
+                let f = (g - level) / step;
+                // The riser's share of a step: RISER_PER_STEP of the step's
+                // height across, whatever the ground's slope.
+                let riser = (RISER_PER_STEP * slope().max(1e-3)).clamp(0.02, 0.6);
+                let g = ((f - (1.0 - riser)) / riser).clamp(0.0, 1.0);
+                let terraced = level + step * riser_profile(g);
+                ground += (terraced - ground) * bench;
+            }
         }
+        let depth = cap.map_or(0.0, |t| (t - ground).max(0.0));
+        // A top is its caprock's top exactly (the band below 1 is the
+        // wall's lip).
+        let standing = if part == MesaPart::Top { 1.0 } else { standing };
         Some((ground + depth * standing, part))
     }
 }
@@ -231,6 +278,20 @@ fn riser_profile(g: f32) -> f32 {
 mod tests {
     use super::*;
 
+    /// Caprock tops every 23 or 37 blocks, alternately, highest first:
+    /// bedded rock for the layer to put its treads and tops on.
+    fn beds() -> Vec<i64> {
+        let mut tops = Vec::new();
+        let mut t = 4_000;
+        let mut k = 0;
+        while t > -200 {
+            tops.push(t);
+            t -= if k % 2 == 0 { 23 } else { 37 };
+            k += 1;
+        }
+        tops
+    }
+
     /// Benches are flat and their risers steep: along a uniform slope at
     /// full weight, most columns sit on a flat and a few climb fast.
     #[test]
@@ -243,7 +304,7 @@ mod tests {
         let mut last = None;
         for x in 0..4_000i64 {
             let base = 200.0 + slope * x as f32;
-            let (h, _) = m.at(&e, x, 0, 1.0, base, || slope).unwrap();
+            let (h, _) = m.at(&e, x, 0, 1.0, base, &beds(), || slope).unwrap();
             if let Some(prev) = last {
                 let d: f32 = h - prev;
                 n += 1;
@@ -275,7 +336,7 @@ mod tests {
         for z in (0..20_000i64).step_by(97) {
             let profile: Vec<(f32, MesaPart)> = (0..3_000i64)
                 .map(|x| {
-                    m.at(&e, x, z, 1.0, 200.0 + slope * x as f32, || slope)
+                    m.at(&e, x, z, 1.0, 200.0 + slope * x as f32, &beds(), || slope)
                         .unwrap()
                 })
                 .collect();
@@ -334,7 +395,7 @@ mod tests {
                 let climb = if t < 0.5 { t } else { 1.0 - t } * run;
                 // The plateau alone: a column of the stripped floor.
                 let (h, part) = m
-                    .at(&e, x, z, 1.0, 100.0 + slope * climb, || *slope)
+                    .at(&e, x, z, 1.0, 100.0 + slope * climb, &beds(), || *slope)
                     .unwrap();
                 if part != MesaPart::Floor {
                     last = None;
@@ -361,6 +422,9 @@ mod tests {
     fn nothing_without_flash_floods() {
         let shape = WorldShape::DEFAULT;
         let e = Elevation::new(5, shape);
-        assert_eq!(Mesas::new(shape).at(&e, 10, 10, 0.0, 300.0, || 0.1), None);
+        assert_eq!(
+            Mesas::new(shape).at(&e, 10, 10, 0.0, 300.0, &beds(), || 0.1),
+            None
+        );
     }
 }

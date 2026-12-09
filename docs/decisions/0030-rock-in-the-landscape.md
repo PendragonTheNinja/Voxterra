@@ -187,3 +187,24 @@ above) on a resistant bed with softer rock above it in the stack. The
 layer's cost lands on world creation (+21%, the network's seating), not on
 chunk generation, where the strata are shared.
 
+## As built: task 3 (2026-12-08), amending §4
+
+- **Caprock is relative, not only resistant.** §4 said a mesa's or
+  bench's tread is the top of a *resistant* bed. Monument Valley's caprock
+  is De Chelly sandstone (erodibility 1.0) over Organ Rock shale (2.0):
+  neither is resistant, yet one caps the other. A caprock is therefore a
+  bed at least 3 blocks thick that is resistant, or at most half as
+  erodible as the bed under it. Wetness for the dissolving rocks is read
+  once per column, at its base ground, so the same bed is not a caprock at
+  one height and not at the next.
+- **Mesa tops** are the caprock top nearest the height M15's noise asks
+  for, at least 12 blocks over the base and within 45 of that height;
+  with none, the column is mesa country's floor. A top is that bed's top
+  exactly.
+- **Benches** have a tread on the caprock below the ground and a riser
+  climbing to the next caprock above it, beds closer than 18 making one
+  step and gaps over 60 none (a bench cuts at most one step, as M15's). M15's step noise is gone: steps follow the
+  beds, so treads dip with them.
+- **Inselbergs and tors** keep their lattice and stand only where the
+  rock at the base ground is plutonic, gneiss, migmatite or amphibolite.
+
