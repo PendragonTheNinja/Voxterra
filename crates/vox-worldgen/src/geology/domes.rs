@@ -215,9 +215,14 @@ impl Geology {
                 let s = (r - d.radius) / (d.radius * DRAG_REACH);
                 let lift = (DRAG * d.radius * (1.0 - s) * (1.0 - s)).round() as i64;
                 if lift > 0 {
-                    for k in 0..units.len - 1 {
+                    // Bed by bed from the deepest up, so none rises past
+                    // the one above it.
+                    for k in (0..units.len - 1).rev() {
                         if units.bottom[k] > d.source {
                             units.bottom[k] += lift;
+                            if k > 0 {
+                                units.bottom[k] = units.bottom[k].min(units.bottom[k - 1]);
+                            }
                         }
                     }
                 }

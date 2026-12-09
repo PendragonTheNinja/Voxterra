@@ -987,12 +987,20 @@ impl Geology {
 
     /// A column's stack (module docs, 3).
     fn stack(&self, elevation: &Elevation, x: i64, z: i64, w: &Weights) -> Units {
-        let mut units = self.stack_unpierced(elevation, x, z, w);
-        self.pierce(elevation, x, z, &mut units);
-        units
+        self.stack_pierced(elevation, x, z, w, true)
     }
 
-    fn stack_unpierced(&self, elevation: &Elevation, x: i64, z: i64, w: &Weights) -> Units {
+    /// [`Self::stack`], with or without its salt domes. A dome rises
+    /// through the cover and its intrusions before today's volcanoes are
+    /// laid on the ground, so it pierces before they erupt.
+    fn stack_pierced(
+        &self,
+        elevation: &Elevation,
+        x: i64,
+        z: i64,
+        w: &Weights,
+        pierce: bool,
+    ) -> Units {
         let tectonics = elevation.tectonics();
         let terrane = tectonics.terranes()[w.terrane as usize];
         let province = province_of(w);
@@ -1187,6 +1195,9 @@ impl Geology {
         let mut units = b.finish(province);
         metamorphose(&mut units, w, self.params.grade_depth);
         self.intrude(elevation, x, z, &mut units);
+        if pierce {
+            self.pierce(elevation, x, z, &mut units);
+        }
         self.erupt(elevation, x, z, &mut units);
         units
     }
@@ -1195,7 +1206,7 @@ impl Geology {
     /// site reads to find the bed it rises from.
     pub fn unpierced(&self, elevation: &Elevation, x: i64, z: i64) -> Units {
         let w = self.weights(elevation, x, z);
-        self.stack_unpierced(elevation, x, z, &w)
+        self.stack_pierced(elevation, x, z, &w, false)
     }
 
     /// The crystalline rock under a continent's cover (§6): by province,

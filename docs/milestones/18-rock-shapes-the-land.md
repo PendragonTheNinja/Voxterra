@@ -333,3 +333,14 @@ the checklist will test *Landscape reflects rock*; today nothing can.
   so it fills as a lake. `salt_domes_rise_from_salt_and_pierce_only_younger`
   (criterion 7).
 - Instruments: `cross_section` shows both (gallery `task5-*`).
+- **Found by the full suite, fixed before closing the task**: a dome
+  pierced a volcano's pile on a rift (its roof is set from the site's
+  ground, which on a dropped floor can stand above a column's), and its
+  drag lifted the pile. A dome now rises before today's volcanoes erupt
+  (`volcanoes_stand_on_their_pile` again passes), and the drag lifts the
+  beds from the deepest up so none passes the one above. Earlier tests
+  changed on purpose: `mesas_stand_only_on_flash_flood_uplands` lets a
+  dome's hollow lower ground by its depth; `volcanic_beaches_are_black`
+  samples 640² instead of 400² (one of its four black beaches, on a
+  rift's coast, now stands on the rift's dropped lake beds: 12 black and
+  152 pale at the finer grid).

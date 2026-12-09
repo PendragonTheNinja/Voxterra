@@ -2489,12 +2489,17 @@ mod tests {
     /// volcanic.
     #[test]
     fn volcanic_beaches_are_black() {
+        // Beaches are a few blocks wide and black ones few: a grid this
+        // fine finds enough that one beach more or less is no verdict
+        // (400 found 4 at version 35, 3 at 36, where a rift's dropped
+        // floor put its lake beds under a beach that had stood on basalt).
+        const N: i64 = 640;
         let (mut black, mut pale) = (0, 0);
         for seed in [0x7e22ac0de_u64, 0x51DE_0001, 0x0BAD_5EED] {
             let g = Generator::new(seed, WorldShape::DEFAULT);
-            let step = g.shape().size_x() / 400;
-            for k in 0..400 * 400 {
-                let (x, z) = ((k % 400) * step + 3, (k / 400) * step + 7);
+            let step = g.shape().size_x() / N;
+            for k in 0..N * N {
+                let (x, z) = ((k % N) * step + 3, (k / N) * step + 7);
                 let col = g.column(x, z);
                 if col.biome != biome::Biome::SandBeach || col.water.body != Body::Dry {
                     continue;
@@ -3825,13 +3830,16 @@ mod tests {
                 let Some(part) = part else {
                     // Only moraines, drumlins and volcanoes, which raise,
                     // but for a caldera's floor (M17 task 3), on the base
-                    // stripped to its resistant beds (M18 task 2).
+                    // stripped to its resistant beds (M18 task 2); and a
+                    // salt dome's hollow, by no more than its depth (M18
+                    // task 5).
                     let caldera = g
                         .geology()
                         .cone(&g.elevation, x, z, base.height)
                         .is_some_and(|c| c.volcano.kind == geology::VolcanoKind::Caldera);
                     let stripped = g.stripped(x, z, base, &OnceCell::new());
-                    assert!(formed.height >= stripped || caldera, "({x}, {z})");
+                    let dome = g.salt_dome(x, z, base).min(0);
+                    assert!(formed.height >= stripped + dome || caldera, "({x}, {z})");
                     continue;
                 };
                 assert!(
@@ -4991,7 +4999,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (36, 0xabe6_e7a3_1763_4cf4);
+        const PINNED: (u32, u64) = (36, 0x474f_6ba1_51e5_8ee7);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),
