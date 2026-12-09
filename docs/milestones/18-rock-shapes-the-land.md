@@ -126,7 +126,7 @@ the checklist will test *Landscape reflects rock*; today nothing can.
    version. **Built 2026-12-08 (version 34).**
 4. **Karst**: dolines and uvalas, pavement, cones and towers. New
    blocks only if needed (limestone pavement is the bed's own rock). One
-   generator version.
+   generator version. **Built 2026-12-09 (version 35).**
 5. **Fault scarps and salt domes.** One generator version.
 6. **Every world, the gallery, the retrospective draft.**
 

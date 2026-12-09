@@ -1808,6 +1808,88 @@ mod geology_map {
         }
     }
 
+    /// The karst map (M18 task 4): what karst made of the land over
+    /// `WIN=x,z,size` (the whole world by default), `WIN_PX` pixels a
+    /// side, on shaded ground. Dolines orange, uvalas red, limestone
+    /// pavement white, tower karst dark green, cone karst light green;
+    /// other land grey, sea dark. Lit from the north-west. Prints each
+    /// form's share of the land, and the first few places of each.
+    #[test]
+    #[ignore]
+    fn karst_map() {
+        use crate::landform::KarstForm as K;
+        use rayon::prelude::*;
+        let (g, _, dir) = map_world();
+        let _ = (g.climate(), g.process_map(), g.drainage());
+        let px: usize = std::env::var("WIN_PX")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1000);
+        let (cx, cz, size) = match std::env::var("WIN") {
+            Ok(s) => {
+                let v: Vec<i64> = s.split(',').map(|v| v.trim().parse().unwrap()).collect();
+                (v[0], v[1], v[2])
+            }
+            Err(_) => {
+                let w = g.shape().size_x();
+                (w / 2, g.shape().size_z() / 2, w)
+            }
+        };
+        let per = size as f64 / px as f64;
+        let at = |k: usize| {
+            let x = cx - size / 2 + ((k % px) as f64 * per) as i64;
+            let z = cz - size / 2 + ((k / px) as f64 * per) as i64;
+            (x, z)
+        };
+        let cells: Vec<(i64, Option<K>)> = (0..px * px)
+            .into_par_iter()
+            .map(|k| {
+                let (x, z) = at(k);
+                (g.surface(x, z).height, g.karst_form(x, z))
+            })
+            .collect();
+        let mut img = vec![0u8; px * px * 3];
+        let mut land = 0u64;
+        let mut forms: BTreeMap<&'static str, (u32, Vec<(i64, i64)>)> = BTreeMap::new();
+        for k in 0..px * px {
+            let (h, form) = cells[k];
+            let (i, j) = (k % px, k / px);
+            let up = cells[j.saturating_sub(1) * px + i.saturating_sub(1)].0;
+            let shade = (1.0 + (up - h) as f64 / per * 0.8).clamp(0.55, 1.3);
+            let land_here = h > SEA_LEVEL_BLOCKS || form.is_some();
+            let c: [f64; 3] = match form {
+                Some(K::Doline) => [225.0, 140.0, 40.0],
+                Some(K::Uvala) => [200.0, 50.0, 40.0],
+                Some(K::Pavement) => [235.0, 235.0, 225.0],
+                Some(K::Tower) => [30.0, 110.0, 50.0],
+                Some(K::Cone) => [110.0, 190.0, 90.0],
+                None if land_here => [150.0, 150.0, 140.0],
+                None => [35.0, 45.0, 65.0],
+            };
+            if land_here {
+                land += 1;
+            }
+            if let Some(f) = form {
+                let e = forms.entry(f.name()).or_default();
+                e.0 += 1;
+                if e.1.len() < 4 && (e.0 % 97 == 1) {
+                    e.1.push(at(k));
+                }
+            }
+            let c = if land_here { c.map(|v| v * shade) } else { c };
+            img[k * 3..k * 3 + 3].copy_from_slice(&c.map(|v| v.min(255.0) as u8));
+        }
+        let path = dir.join(format!("karst-{:x}-{cx}-{cz}-{size}.png", g.seed()));
+        write_png(&path, px as u32, px as u32, &img).unwrap();
+        println!("{} ({cx}, {cz}), {size} blocks a side", path.display());
+        for (name, (n, places)) in forms {
+            println!(
+                "  {name:<18} {:5.2}% of land, e.g. {places:?}",
+                100.0 * f64::from(n) / land.max(1) as f64
+            );
+        }
+    }
+
     #[test]
     #[ignore]
     fn geology_map() {

@@ -38,6 +38,7 @@ mod deposits;
 mod dissection;
 mod dunes;
 mod inselbergs;
+mod karst;
 mod mesas;
 
 use rayon::prelude::*;
@@ -53,6 +54,7 @@ pub use deposits::{Deposit, Deposits};
 pub use dissection::{DISSECTED_FROM_RELIEF, Dissection};
 pub use dunes::{Dune, DuneKind, Dunes};
 pub use inselbergs::{Inselbergs, Rock};
+pub use karst::{Karst, KarstForm};
 pub use mesas::{MesaPart, Mesas};
 
 // --- The ice-age climate ----------------------------------------------------

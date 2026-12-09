@@ -208,3 +208,35 @@ chunk generation, where the strata are shared.
 - **Inselbergs and tors** keep their lattice and stand only where the
   rock at the base ground is plutonic, gneiss, migmatite or amphibolite.
 
+
+## As built: task 4 (2026-12-09)
+
+As §5 says, with these specifics:
+
+- **Towers and cones** stand on a 200-block lattice where the site's
+  centre is at least 2 °C over the weathering threshold and its wetness
+  (rain over the aridity threshold) is 1.5–2.5 or more; how crowded they
+  are follows the site's height (30–150 blocks: lone towers on the plain
+  near base level, crowded cones on uplands), and with it their width,
+  density and profile (`h = H·(1 − rᵖ)`, p 6 for a tower's walls, 1.6 for
+  a cone). They rise from the stripped plain, need a run of carbonate at
+  least 150 thick at their foot, and stop at its top, so a tower is its
+  own rock. A plain down to 30 blocks under the sea carries them as
+  islands.
+- **Dolines** stand on a 64-block lattice, 5–30 in radius, a quarter to a
+  third as deep as wide, kept by the wetness at the site (1–2); at full
+  weight a site has up to two lesser bowls, and a column in more than one
+  is an uvala. They need carbonate or gypsum at the ground and no volcano.
+- **Pavement** needs carbonate at the ground, an ice-age ice weight of at
+  least 0.5, no moraine or drumlin, relief of at least 0.12 (the ice
+  scoured uplands and left till on lowlands), and the surface-patch noise
+  over 0.2: bare among the grass, not every glaciated limestone. A first
+  version without the last two covered 3.5% of all sampled columns.
+  Grikes are two joint sets, 4 and 8 blocks apart, stepping aside every
+  16, 1–3 deep. The rock is the bed's own: bare rock with no dome is the
+  strata.
+- **Held off water.** A hollow never sinks below sea level or below the
+  water of a neighbour, and none is cut beside a hot spring. Asking the
+  neighbours costs four full column shapes, so it is done only within 40
+  blocks of a river's bank or beside a lake cell; elsewhere no water but
+  the sea's can stand beside it.

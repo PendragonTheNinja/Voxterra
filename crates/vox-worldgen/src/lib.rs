@@ -85,6 +85,7 @@ pub struct Generator {
     mesas: Mesas,
     deposits: landform::Deposits,
     inselbergs: landform::Inselbergs,
+    karst: landform::Karst,
     /// The noise that roughens inselbergs' outlines (~150 blocks).
     outline: elevation::LandformNoise,
     /// Rain's grooves down an inselberg's flanks (M15 task 6).
@@ -309,6 +310,38 @@ const CAP_LOOK: i64 = 400;
 /// caprocks: a bench's tread below, the next above, a mesa's top up to the
 /// noise's deepest wall and its reach (M18 task 3).
 const CAP_SCAN: (i64, i64) = (130, 170);
+/// Karst (M18 task 4, ADR-0030 §5). Dolines where a column's wetness
+/// (rain over the aridity threshold) is at least the first of these, at
+/// full density from the second.
+const DOLINE_WET: (f32, f32) = (1.0, 2.0);
+/// Towers and cones: the wet tropics, from these wetnesses, at least
+/// this warm (°C, over the weathering's own threshold) ...
+const TOWER_WET: (f32, f32) = (1.5, 2.5);
+const TOWER_WARMTH_C: f32 = 2.0;
+/// The cheap test's margin on the wetness (a site's centre may be wetter
+/// than a column it reaches).
+const TOWER_DRY_MARGIN: f32 = 0.7;
+/// ... on carbonate at least this thick (blocks), and on a plain at
+/// most this deep under the sea (islands, Ha Long).
+const TOWER_CARBONATE: i64 = 150;
+const TOWER_SEA_DEPTH: i64 = 30;
+/// How far the carbonate run is read above and below a tower's foot.
+const TOWER_SCAN: i64 = 400;
+/// Where karst crowds into cones (fengcong) rather than standing apart
+/// as towers (fenglin): the site's height over the sea, blocks.
+const TOWER_CROWD: (f32, f32) = (30.0, 150.0);
+/// Limestone pavement where the ice age's ice weight was at least this,
+/// on ground at least this rough (the ice scoured uplands and left its
+/// till on the lowlands), in patches: where the surface-patch noise is
+/// above this (the Burren, Malham: bare among the grass, not every
+/// glaciated limestone).
+const PAVEMENT_ICE: f32 = 0.5;
+const PAVEMENT_RELIEF: f32 = 0.12;
+const PAVEMENT_PATCH: f32 = 0.2;
+/// Beyond this many blocks from a river's bank (and away from lakes) no
+/// water but the sea's stands beside a column: karst there needs no look
+/// at its neighbours' water. Past a river's ponds (`POND_REACH`, 24).
+const KARST_WATER_CLEAR: f32 = 40.0;
 /// Half the span the readout measures a bed's dip over, in blocks.
 const DIP_STEP: i64 = 8;
 /// Bed dips (rise over run) dividing structural benches from cuestas
@@ -589,7 +622,12 @@ pub enum DrainageSource {
 ///   tops are the tops of caprock beds (resistant, or at most half as
 ///   erodible as the bed under), bench treads and risers run between
 ///   them; inselbergs and tors stand only on plutonic or high-grade rock.
-pub const GENERATOR_VERSION: u32 = 34;
+///   35 — M18 task 4: karst (ADR-0030 §5). Towers and cones of thick
+///   carbonate in the wet tropics, before the network (islands off the
+///   coast); dolines and uvalas on carbonate and gypsum where rain
+///   dissolves it, and limestone pavement cut by grikes where the ice
+///   age's ice scoured carbonate uplands, after it.
+pub const GENERATOR_VERSION: u32 = 35;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -608,6 +646,7 @@ impl Generator {
             mesas: Mesas::new(shape),
             deposits: landform::Deposits::new(seed, shape),
             inselbergs: landform::Inselbergs::new(seed, shape),
+            karst: landform::Karst::new(seed, shape),
             outline: elevation::LandformNoise::new(shape, 150, 0xB0_0010),
             grooves: elevation::LandformNoise::new(shape, 12, 0xB0_0011),
             dissection: landform::Dissection::new(shape),
@@ -803,6 +842,14 @@ impl Generator {
             return (s, water);
         }
         let h = s.height;
+        if water.body == Body::Dry
+            && h > 0
+            && let Some((cut, form)) = self.karst_at(wx, wz, base, &s, water.near, strata)
+        {
+            s.height -= cut;
+            s.rock |= form == landform::KarstForm::Pavement;
+            return (s, water);
+        }
         if water.body == Body::Dry && h > 0 {
             let sand = self.dune_sand(wx, wz, base, water.near);
             s.height += sand;
@@ -1087,6 +1134,11 @@ impl Generator {
         // or a volcano's height is its layer's.
         if part.is_none() && rock.is_none() && cone.is_none() {
             formed.height = self.stripped(wx, wz, base, strata);
+            // Karst towers and cones (M18 task 4) on the stripped plain.
+            if let Some((h, _)) = self.tower(wx, wz, base, formed.height, strata) {
+                formed.height += h;
+                formed.rock = true;
+            }
         }
         if let Some((h, _)) = self.deposit(wx, wz, base) {
             formed.height += h.round() as i64;
@@ -1250,6 +1302,156 @@ impl Generator {
         bornhardt_rock(strata.rock(base.height)).then_some(found)
     }
 
+    /// The karst tower or cone raising a column whose plain stands at
+    /// `foot` (M18 task 4, ADR-0030 §5), and by how many blocks: in the
+    /// wet tropics, on carbonate at least [`TOWER_CARBONATE`] thick, and
+    /// never above the carbonate's top, so a tower is its own rock.
+    fn tower(
+        &self,
+        wx: i64,
+        wz: i64,
+        base: elevation::Surface,
+        foot: i64,
+        strata: &OnceCell<geology::Strata>,
+    ) -> Option<(i64, landform::KarstForm)> {
+        if base.height < -TOWER_SEA_DEPTH {
+            return None;
+        }
+        // Cheap first: the tropics' warmth, with a margin for the climate
+        // at a site's centre.
+        let warm_from = landform::WEATHERING_FROM_C + TOWER_WARMTH_C;
+        let (sea_c, precip) = self.climate().sample(wx, wz);
+        let t = climate::temperature_at(sea_c + ROCK_WARMTH_MARGIN_C, base.height.max(0));
+        if t < warm_from || precip < TOWER_DRY_MARGIN * TOWER_WET.0 * biome::aridity_threshold(t) {
+            return None;
+        }
+        let wobble = self.elevation.noise(wx, wz, &self.outline);
+        let (h, form) = self.karst.tower(wx, wz, wobble, |sx, sz| {
+            let (sea_c, precip) = self.climate().sample(sx, sz);
+            let h = self.elevation.height(sx, sz).max(0);
+            let t = climate::temperature_at(sea_c, h);
+            let warm = climate::smoothstep(warm_from - 1.0, warm_from + 1.0, t);
+            let wet = climate::smoothstep(
+                TOWER_WET.0,
+                TOWER_WET.1,
+                precip / biome::aridity_threshold(t),
+            );
+            (
+                warm * wet,
+                climate::smoothstep(TOWER_CROWD.0, TOWER_CROWD.1, h as f32),
+            )
+        })?;
+        let strata = strata.get_or_init(|| self.geology().strata(&self.elevation, wx, wz));
+        let (low, high) = carbonate_run(strata, foot)?;
+        if high - low + 1 < TOWER_CARBONATE {
+            return None;
+        }
+        let h = (h.round() as i64).min(high - foot);
+        (h > 0).then_some((h, form))
+    }
+
+    /// What karst made of a dry column above the sea (M18 task 4,
+    /// ADR-0030 §5), after the drainage network: a doline's or an uvala's
+    /// bowl where carbonate or gypsum is at the ground and rain dissolves
+    /// it, else a limestone pavement where the ice age's ice lay on
+    /// carbonate; and how many blocks it lowers the column. Never below
+    /// the water beside it: a doline is dry (its water goes underground,
+    /// milestone 19's), and no water stands against it over air.
+    fn karst_at(
+        &self,
+        wx: i64,
+        wz: i64,
+        base: elevation::Surface,
+        s: &elevation::Surface,
+        near: Option<Near>,
+        strata: &OnceCell<geology::Strata>,
+    ) -> Option<(i64, landform::KarstForm)> {
+        let h = s.height;
+        if s.rock
+            || h <= SEA_LEVEL_BLOCKS
+            || self
+                .geology()
+                .cone(&self.elevation, wx, wz, base.height)
+                .is_some()
+        {
+            return None;
+        }
+        let rock = || {
+            strata
+                .get_or_init(|| self.geology().strata(&self.elevation, wx, wz))
+                .rock(h)
+        };
+        let (sea_c, precip) = self.climate().sample(wx, wz);
+        let wet = precip / biome::aridity_threshold(climate::temperature_at(sea_c, h));
+        let mut found = None;
+        if wet >= DOLINE_WET.0 {
+            found = self
+                .karst
+                .doline(wx, wz, |sx, sz| {
+                    let (sea_c, precip) = self.climate().sample(sx, sz);
+                    let t = climate::temperature_at(sea_c, h);
+                    climate::smoothstep(
+                        DOLINE_WET.0,
+                        DOLINE_WET.1,
+                        precip / biome::aridity_threshold(t),
+                    )
+                })
+                .filter(|_| {
+                    let r = rock();
+                    geology::is_carbonate(r) || r == vox_core::registry::GYPSUM
+                })
+                .map(|(d, f)| (d.round() as i64, f));
+        }
+        if found.is_none()
+            && base.relief >= PAVEMENT_RELIEF
+            && self.elevation.patch_noise(wx, wz) > PAVEMENT_PATCH
+            && self.ice_weight(wx, wz, base) >= PAVEMENT_ICE
+            && geology::is_carbonate(rock())
+            && self.deposit(wx, wz, base).is_none()
+        {
+            found = Some((self.karst.grike(wx, wz), landform::KarstForm::Pavement));
+        }
+        let (cut, form) = found?;
+        if cut <= 0 {
+            return Some((0, form));
+        }
+        // Held off the water beside it: a lake's, a river's, a spring's.
+        // The sea's is at sea level, under the floor already; other water
+        // can be beside it only near a river or a lake, where the
+        // neighbours are asked.
+        let mut floor = SEA_LEVEL_BLOCKS;
+        let d = self.drainage();
+        let (ci, cj) = d.cell_of(wx, wz);
+        let (nx, nz) = d.cells();
+        let by_lake = (-1..=1).any(|dj: i64| {
+            (-1..=1).any(|di: i64| {
+                d.is_lake(
+                    (ci as i64 + di).rem_euclid(nx as i64) as usize,
+                    (cj as i64 + dj).rem_euclid(nz as i64) as usize,
+                )
+            })
+        });
+        if !by_lake && near.is_none_or(|n| n.out >= KARST_WATER_CLEAR) {
+            return Some(((h - floor).clamp(0, cut), form));
+        }
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let (x, z) = (wx + dx, wz + dz);
+            if self.geology().vent_at(&self.elevation, x, z).is_some() {
+                return Some((0, form));
+            }
+            let (_, n, w) = self.shaped(x, z);
+            let level = wet_top(&w).max(if n.height < SEA_LEVEL_BLOCKS {
+                SEA_LEVEL_BLOCKS
+            } else {
+                i64::MIN
+            });
+            if level > n.height {
+                floor = floor.max(level);
+            }
+        }
+        Some(((h - floor).clamp(0, cut), form))
+    }
+
     /// What the last ice age's ice left at a column (M15): an end moraine
     /// or drumlins, and how many blocks they raise it; from the ice-age
     /// weight without boundary noise (the margin's contour, smooth).
@@ -1368,6 +1570,9 @@ impl Generator {
             if let Some(c) = self.geology().cone(&self.elevation, wx, wz, base.height) {
                 return Some(c.volcano.kind.name());
             }
+            if let Some(k) = self.karst_form(wx, wz) {
+                return Some(k.name());
+            }
             if w.body == Body::Dry && !s.rock && self.ridges(wx, wz, base, w.near) >= 3 {
                 return Some("dissected hills");
             }
@@ -1384,6 +1589,30 @@ impl Generator {
         }
         self.dune(wx, wz, self.elevation.surface(wx, wz), w.near)
             .map(|(d, _)| d.kind.name())
+    }
+
+    /// The karst landform a column stands on (M18 task 4), if any: a
+    /// tower or cone it is part of, or a doline, uvala or pavement it lies
+    /// in (one whose bowl the water beside it held off still counts).
+    fn karst_form(&self, wx: i64, wz: i64) -> Option<landform::KarstForm> {
+        let strata = OnceCell::new();
+        let base = self.elevation.surface(wx, wz);
+        let (_, f, part, _) = self.landformed_in(wx, wz, &strata);
+        if part.is_none() && f.rock && f.dome == 0 {
+            let foot = self.stripped(wx, wz, base, &strata);
+            if let Some((_, form)) = self.tower(wx, wz, base, foot, &strata) {
+                return Some(form);
+            }
+        }
+        let (_, s, w) = self.shaped_in(wx, wz, &strata);
+        if w.body != Body::Dry
+            || s.height <= 0
+            || self.geology().vent_at(&self.elevation, wx, wz).is_some()
+        {
+            return None;
+        }
+        self.karst_at(wx, wz, base, &s, w.near, &strata)
+            .map(|(_, f)| f)
     }
 
     /// The dune layer at a column, with the share of it left clear of the
@@ -2048,6 +2277,33 @@ fn caprock_at(strata: &geology::Strata, wet: f32, y: i64) -> bool {
 /// highest first, each at least [`CAP_MIN`] thick: where M15's mesa tops
 /// and bench treads may lie (M18 task 3). A bed that runs on above `hi`
 /// has no top here.
+/// The run of carbonate beds (limestone, dolostone, chalk, marble, one
+/// on another) holding height `y` of a column, bottom and top, if `y` is
+/// in carbonate; read [`TOWER_SCAN`] blocks either way.
+fn carbonate_run(strata: &geology::Strata, y: i64) -> Option<(i64, i64)> {
+    let mut beds = Vec::new();
+    strata.runs(y - TOWER_SCAN, y + TOWER_SCAN, |low, high, rock| {
+        beds.push((low, high, geology::is_carbonate(rock)));
+    });
+    // Top down: find the bed holding y, then widen over its carbonate
+    // neighbours.
+    let k = beds
+        .iter()
+        .position(|&(low, high, _)| low <= y && y <= high)?;
+    if !beds[k].2 {
+        return None;
+    }
+    let mut top = k;
+    while top > 0 && beds[top - 1].2 {
+        top -= 1;
+    }
+    let mut bottom = k;
+    while bottom + 1 < beds.len() && beds[bottom + 1].2 {
+        bottom += 1;
+    }
+    Some((beds[bottom].0, beds[top].1))
+}
+
 fn caprock_tops(strata: &geology::Strata, wet: f32, lo: i64, hi: i64) -> Vec<i64> {
     let mut tops = Vec::new();
     let mut above: Option<(i64, i64, f32)> = None;
@@ -2163,6 +2419,7 @@ fn rock_chunk(strata: &[geology::Strata], x0: i64, y0: i64, z0: i64) -> Chunk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rayon::prelude::*;
     use vox_core::WorldPos;
 
     /// THE invariant: same seed + same position → byte-identical chunk.
@@ -2888,6 +3145,96 @@ mod tests {
         }
     }
 
+    /// Karst where Earth has it (M18 criterion 6), in every world:
+    /// dolines and uvalas only on carbonate or gypsum at the ground with
+    /// rain over the aridity threshold; pavement only on carbonate where
+    /// the ice age's ice lay; towers and cones only in the wet tropics, on
+    /// carbonate at least [`TOWER_CARBONATE`] thick and never above its
+    /// top; and no water beside a hollow stands over air.
+    #[test]
+    fn karst_only_where_earth_has_it() {
+        use landform::KarstForm as K;
+        let mut found: HashMap<K, u32> = HashMap::new();
+        for seed in [0x5EED_u64, 0x7e22ac0de] {
+            let g = Generator::new(seed, WorldShape::DEFAULT);
+            let step = WorldShape::DEFAULT.size_x() / 250;
+            let hits: Vec<(i64, i64, K)> = (0..250i64)
+                .into_par_iter()
+                .flat_map_iter(|j| {
+                    let g = &g;
+                    (0..250i64).filter_map(move |i| {
+                        let (x, z) = (i * step + 5, j * step + 7);
+                        g.karst_form(x, z).map(|f| (x, z, f))
+                    })
+                })
+                .collect();
+            let mut bad = Vec::new();
+            for &(x, z, form) in &hits {
+                *found.entry(form).or_default() += 1;
+                let base = g.elevation.surface(x, z);
+                let strata = g.geology().strata(&g.elevation, x, z);
+                let (_, shaped, _) = g.shaped(x, z);
+                let ok = match form {
+                    K::Doline | K::Uvala => {
+                        let r = strata.rock(shaped.height);
+                        (geology::is_carbonate(r) || r == vox_core::registry::GYPSUM)
+                            && g.wetness(x, z, shaped.height) >= DOLINE_WET.0
+                    }
+                    K::Pavement => {
+                        geology::is_carbonate(strata.rock(shaped.height))
+                            && g.ice_weight(x, z, base) >= PAVEMENT_ICE
+                            && base.relief >= PAVEMENT_RELIEF
+                    }
+                    K::Tower | K::Cone => {
+                        let (sea_c, _) = g.climate().sample(x, z);
+                        let t = climate::temperature_at(sea_c, base.height.max(0));
+                        let foot = g.stripped(x, z, base, &OnceCell::new());
+                        let (_, f, _) = g.landformed(x, z);
+                        let run = carbonate_run(&strata, foot);
+                        t >= landform::WEATHERING_FROM_C
+                            && g.wetness(x, z, base.height.max(0)) >= 1.0
+                            && run.is_some_and(|(lo, hi)| {
+                                hi - lo + 1 >= TOWER_CARBONATE && f.height <= hi
+                            })
+                    }
+                };
+                if !ok {
+                    bad.push((x, z, form));
+                }
+                if matches!(form, K::Doline | K::Uvala | K::Pavement) {
+                    let (s, _) = g.ground(x, z);
+                    for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        let (n, w) = g.ground(x + dx, z + dz);
+                        let sea = if n.height < SEA_LEVEL_BLOCKS {
+                            SEA_LEVEL_BLOCKS
+                        } else {
+                            i64::MIN
+                        };
+                        let level = wet_top(&w).max(sea);
+                        if level > n.height && s.height < level {
+                            bad.push((x, z, form));
+                        }
+                    }
+                }
+            }
+            eprintln!("seed {seed:#x}: {} karst columns of 62 500", hits.len());
+            assert!(
+                bad.is_empty(),
+                "seed {seed:#x}: {} of {} karst columns where Earth has none, e.g. {:?}",
+                bad.len(),
+                hits.len(),
+                &bad[..bad.len().min(8)]
+            );
+        }
+        eprintln!("{found:?}");
+        for form in [K::Doline, K::Uvala, K::Pavement, K::Tower, K::Cone] {
+            assert!(
+                found.get(&form).copied().unwrap_or(0) >= 5,
+                "too few {form:?}: {found:?}"
+            );
+        }
+    }
+
     /// M15's landforms on their rock (M18 criterion 5): every mesa top is
     /// the top of a caprock bed (one resistant, or at most half as
     /// erodible as the bed under it), and every inselberg and tor stands
@@ -2918,7 +3265,7 @@ mod tests {
                             bad_tops.push((x, z, f.height));
                         }
                     }
-                    if f.rock {
+                    if f.dome > 0 {
                         rocks += 1;
                         let rock = g.geology().strata(&g.elevation, x, z).rock(base.height);
                         if !bornhardt_rock(rock) {
@@ -4574,7 +4921,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (34, 0xcf44_2a6c_2375_3d74);
+        const PINNED: (u32, u64) = (35, 0x19ad_a879_c560_0163);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),
@@ -5357,7 +5704,7 @@ mod dome_tests {
                             .map(|i| {
                                 let (px, pz) = (x + 4 * i, z + 4 * j);
                                 let (b, f, _) = g.landformed(px, pz);
-                                if f.rock {
+                                if f.dome > 0 {
                                     (f.height - b.height) as f32
                                 } else {
                                     0.0
