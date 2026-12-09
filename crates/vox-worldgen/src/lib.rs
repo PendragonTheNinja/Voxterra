@@ -937,6 +937,12 @@ impl Generator {
         if wy > g.0.height || (wy == g.0.height && under_water) {
             return None;
         }
+        // A spring's crust is laid on the ground after the rock was cut:
+        // no cave reaches into it (a shelter's hollow is placed from the
+        // bedrock's beds, not from the deposit over them).
+        if wy > g.0.height - g.0.crust_depth {
+            return None;
+        }
         let p = [wx as f64 + 0.5, wy as f64 + 0.5, wz as f64 + 0.5];
         let rock = strata.rock(wy);
         if !shapes

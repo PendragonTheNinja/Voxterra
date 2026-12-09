@@ -364,6 +364,10 @@ After M18 the world is solid below its surface:
   since most risers are sandstone on shale or limestone on marl.
 - A chunk column asks for shelters only where its own relief is 4 blocks
   or more, so flat land pays nothing.
+- No cave carves a hot spring's crust (M17's travertine and sinter):
+  the deposit is laid on the ground after the rock was cut. Found by
+  `hot_springs_hold_their_water`, where a shelter placed from the beds
+  under an apron had hollowed its top.
 - Default world: 115 shelters in three 4 km windows (48 km²), every one
   carving its middle chunk, 112 open at the face.
 - Test: `rock_shelters_lie_under_caprock` (criterion 4). The fingerprint
