@@ -262,3 +262,45 @@ the checklist will test *Landscape reflects rock*; today nothing can.
   walk flew past, which stood on no caprock and is gone: 2 331 wall
   columns, 105 of them one rock top to foot (bar 5%).
 
+
+## Task 4 as built (2026-12-09, `GENERATOR_VERSION` 35)
+
+- **Towers and cones** (fenglin, fengcong): a 200-block lattice in the
+  wet tropics (2 °C over the weathering threshold, wetness 1.5–2.5),
+  lone sheer towers on the plain near base level, crowded cones on
+  uplands (by the site's height, 30–150), 40–200 high, each drawn out
+  along an axis with a 40-block wobble. The site's centre decides each
+  one, on carbonate at least 150 thick; each column stops at its own
+  carbonate's top. They rise from the stripped plain before the network,
+  so rivers wind between them; on a shelf down to 30 under the sea they
+  are islands.
+- **Dolines and uvalas**: a 64-block lattice, bowls 10–60 across and a
+  quarter to a third as deep, by the wetness at the site (1–2); at heavy
+  rain a site has up to two lesser bowls, and where bowls merge, an
+  uvala. On carbonate or gypsum at the ground, after the network, dry.
+- **Limestone pavement**: carbonate at the ground where the ice age's
+  ice weight was at least 0.5, on rough ground (relief 0.12; lowlands
+  keep their till), in patches; bare bed rock cut by grikes, two joint
+  sets 4 and 8 apart, 1–3 deep. No new blocks: the pavement is the bed.
+- **Readout**: "tower karst", "cone karst", "doline", "uvala",
+  "limestone pavement".
+- **Held off water**: no hollow sinks below sea level, below a
+  neighbour's water, or beside a hot spring. The neighbours' water is
+  asked only within 40 blocks of a river or beside a lake cell.
+- Default world (256-block grid): dolines 2.3% of land, pavement 1.8%,
+  towers 0.8%, cones 0.7%, uvalas 0.3%. A first pavement rule, without
+  the relief and patch conditions, covered 3.5% of every column sampled.
+- Tests: `karst_only_where_earth_has_it` (criterion 6, two worlds: every
+  form where Earth has it, none beside water over air), the karst unit
+  tests, and the `karst_map` tool.
+- **A water bug found, M14's** (criterion 8): a river's pond stood
+  within a block or two of the sea's shore, which is left unbuilt at sea
+  level, so the pond's water stood over air. Version 34 had it too: the
+  towers moved the network, and `lake_shores_hold_their_water` sampled
+  it. A pond now holds only where no lower still water's region lies
+  within 3 blocks; elsewhere its hollow is filled to its level.
+- Earlier tests changed: `rivers_run_in_valleys_not_slots` takes the
+  largest river cells down the list until 300 dry banks are in (20 cells
+  in the default world; 383 banks, none a slot). Its six largest had
+  become one tropical river's delta, lakes and wetlands, with 35 dry
+  banks.

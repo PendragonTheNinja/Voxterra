@@ -1430,6 +1430,14 @@ impl Generator {
         // can be beside it only near a river or a lake, where the
         // neighbours are asked.
         let mut floor = SEA_LEVEL_BLOCKS;
+        let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        if beside.iter().any(|&(dx, dz)| {
+            self.geology()
+                .vent_at(&self.elevation, wx + dx, wz + dz)
+                .is_some()
+        }) {
+            return Some((0, form));
+        }
         let d = self.drainage();
         let (ci, cj) = d.cell_of(wx, wz);
         let (nx, nz) = d.cells();
@@ -1444,11 +1452,8 @@ impl Generator {
         if !by_lake && near.is_none_or(|n| n.out >= KARST_WATER_CLEAR) {
             return Some(((h - floor).clamp(0, cut), form));
         }
-        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+        for (dx, dz) in beside {
             let (x, z) = (wx + dx, wz + dz);
-            if self.geology().vent_at(&self.elevation, x, z).is_some() {
-                return Some((0, form));
-            }
             let (_, n, w) = self.shaped(x, z);
             let level = wet_top(&w).max(if n.height < SEA_LEVEL_BLOCKS {
                 SEA_LEVEL_BLOCKS
@@ -4234,11 +4239,24 @@ mod tests {
             .map(|(i, j)| (d.cell(i, j).2, i, j))
             .collect();
         largest.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let mut here = largest.iter().take(6).flat_map(|&(_, i, j)| {
+        // Down the list until at least 300 dry banks are in: the six
+        // largest cells had been one river's last stretch, and since M18's
+        // karst moved the network that stretch is a delta of lakes and
+        // wetlands in the wet tropics, with too few dry banks to judge (35).
+        let (mut banks, mut found, mut cells) = (0, Vec::new(), 0);
+        for &(_, i, j) in &largest {
+            if banks >= 300 || cells == 40 {
+                break;
+            }
             let (x0, z0) = ((i as f64 * cw) as i64, (j as f64 * ch) as i64);
-            (z0..z0 + ch as i64).flat_map(move |z| (x0..x0 + cw as i64).map(move |x| (x, z)))
-        });
-        let (banks, found) = slots(&g, &mut here);
+            let mut here =
+                (z0..z0 + ch as i64).flat_map(|z| (x0..x0 + cw as i64).map(move |x| (x, z)));
+            let (b, f) = slots(&g, &mut here);
+            banks += b;
+            found.extend(f);
+            cells += 1;
+        }
+        eprintln!("{banks} banks in the {cells} largest river cells");
         assert!(
             banks > 100,
             "only {banks} bank columns on the largest rivers"

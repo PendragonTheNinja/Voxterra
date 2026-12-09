@@ -629,9 +629,14 @@ impl DrainageMap {
         // the pond took the cut for a hollow. Where it does not hold, the
         // hollow is filled to the pond's level instead: left a hollow, it
         // was the hole in the next pond's shore.
+        //
+        // Nor beside lower still water: the sea's or a lake's shore just
+        // inside its region is left unbuilt at its level, and a pond a few
+        // blocks off stood over it, held by air (found when M18's karst
+        // towers moved a river mouth under `lake_shores_hold_their_water`).
         let mut pond: Option<(f32, f32)> = None;
         for &(out, level) in &ponds[..pond_count] {
-            if guard < level + 1.0 {
+            if guard < level + 1.0 || self.still_below_near((ci, cj), (x, z), wobble, level) {
                 floor = floor.max(level);
             } else if pond.is_none_or(|p| level > p.1) {
                 pond = Some((out, level));
@@ -910,6 +915,30 @@ impl DrainageMap {
             }
         }
         best
+    }
+
+    /// Whether still water lower than `level` — the sea, a lake — has
+    /// its region within [`POND_GUARD`] blocks of column `(x, z)` of cell
+    /// `(ci, cj)`: a pond at `level` there would stand over its shore.
+    fn still_below_near(
+        &self,
+        (ci, cj): (i64, i64),
+        (x, z): (i64, i64),
+        wobble: f64,
+        level: f32,
+    ) -> bool {
+        (-1..=1).any(|dj| {
+            (-1..=1).any(|di| {
+                let (i, j) = (ci + di, cj + dj);
+                let c = self.wrap(i, j);
+                let still = match self.cover_at(c) {
+                    Cover::Sea => 0.0,
+                    Cover::Lake | Cover::SaltLake => self.lvl(c) as f32,
+                    _ => return false,
+                };
+                still < level && self.outside(i, j, x, z, wobble) <= f64::from(POND_GUARD)
+            })
+        })
     }
 
     fn drowned(&self, (ci, cj): (i64, i64), (x, z): (i64, i64), h: i64, wobble: f64) -> bool {
