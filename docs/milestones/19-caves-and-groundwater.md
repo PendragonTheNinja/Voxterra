@@ -575,4 +575,5 @@ On Earth that roof falls in.
 
 - **The full suite passes on version 42**: clippy clean, vox-core 311,
   vox-mesh 76, vox-worldgen 188, vox-render 21 and vox-app 21 (release,
-  2026-12-09).
+  2026-12-09); every biome and every landform in every world (run with
+  M20 task 1's ore code compiled in, which changes neither).
