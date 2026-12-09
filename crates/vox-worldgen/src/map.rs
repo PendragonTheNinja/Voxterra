@@ -2086,6 +2086,44 @@ mod geology_map {
         println!("wrote {}", path.display());
     }
 
+    /// Tool: a place to walk for every landform the readout names (`cargo
+    /// test -p vox-worldgen --release walk_sites -- --ignored --nocapture`):
+    /// a 1 024² grid over the world, the first few sites of each name, at
+    /// least 4 km apart, and how much land each covers.
+    #[test]
+    #[ignore]
+    fn walk_sites() {
+        use rayon::prelude::*;
+        let (g, _, _) = map_world();
+        let _ = (g.climate(), g.process_map(), g.drainage());
+        let n = 1024i64;
+        let step = g.shape().size_x() / n;
+        let found: Vec<(i64, i64, &'static str)> = (0..n * n)
+            .into_par_iter()
+            .filter_map(|k| {
+                let (x, z) = ((k % n) * step + 17, (k / n) * step + 29);
+                g.landform(x, z).map(|l| (x, z, l))
+            })
+            .collect();
+        let mut by: BTreeMap<&'static str, Vec<(i64, i64)>> = BTreeMap::new();
+        for (x, z, l) in found {
+            by.entry(l).or_default().push((x, z));
+        }
+        for (name, places) in &by {
+            let mut picked: Vec<(i64, i64)> = Vec::new();
+            for &(x, z) in places {
+                if picked.len() < 3
+                    && picked
+                        .iter()
+                        .all(|&(a, b)| (a - x).abs() + (b - z).abs() > 4_000)
+                {
+                    picked.push((x, z));
+                }
+            }
+            println!("{name:<22} {:6} samples  {picked:?}", places.len());
+        }
+    }
+
     #[test]
     #[ignore]
     fn geology_map() {

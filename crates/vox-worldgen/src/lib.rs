@@ -5469,6 +5469,37 @@ mod modflag_tests {
             "surface chunks of a column  {:7.3} ms   (checksum {sum})",
             ms / places.len() as f64
         );
+        // Caves (M19), where they are: the surface chunks of a block of
+        // limestone country, with and without carving.
+        let karst: Vec<(i64, i64)> = (0..48i64)
+            .map(|k| (147_000 / 32 + k % 8 * 3, 37_000 / 32 + k / 8 * 3))
+            .collect();
+        for carve in [false, true] {
+            let (ms, sum) = best(&|| {
+                let g = Generator {
+                    grounds: Arc::new(GroundCache::default()),
+                    ..g.clone()
+                };
+                let mut sum = 0u64;
+                for &(cx, cz) in &karst {
+                    let (lo, hi) = g.surface_span_chunks(cx, cz);
+                    for cy in lo - 8..=hi {
+                        let pos = ChunkPos::new(cx, cy, cz);
+                        let c = if carve {
+                            g.generate_chunk(pos)
+                        } else {
+                            g.generate_uncarved(pos)
+                        };
+                        sum += u64::from(c.get(LocalPos::new(1, 2, 3)).0);
+                    }
+                }
+                sum
+            });
+            println!(
+                "karst column, caves {carve:5}  {:7.3} ms   (checksum {sum})",
+                ms / karst.len() as f64
+            );
+        }
         for stride in [2i64, 16, 128] {
             let (ms, sum) = best(&|| {
                 let g = Generator {

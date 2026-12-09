@@ -129,7 +129,8 @@ the checklist will test *Landscape reflects rock*; today nothing can.
    generator version. **Built 2026-12-09 (version 35).**
 5. **Fault scarps and salt domes.** One generator version. **Built
    2026-12-09 (version 36).**
-6. **Every world, the gallery, the retrospective draft.**
+6. **Every world, the gallery, the retrospective draft.** **Done
+   2026-12-09** (*Task 6 and the retrospective*, below).
 
 ## Non-goals
 
@@ -344,3 +345,123 @@ the checklist will test *Landscape reflects rock*; today nothing can.
   samples 640² instead of 400² (one of its four black beaches, on a
   rift's coast, now stands on the rift's dropped lake beds: 12 black and
   152 pale at the finer grid).
+
+## Task 6 and the retrospective (draft, 2026-12-09)
+
+**Not closed.** Every task is built and the automated criteria hold,
+except criterion 9's chunk-generation budget (below). The bench that
+counts and the owner's walk (criterion 10) are his. This section becomes
+the retrospective when he has walked version 36 or later. Milestone 19's
+caves (version 37) do not change any of this milestone's landforms.
+
+### Task 6, built
+
+- **Every world:** `every_biome_in_every_world` and
+  `every_landform_in_every_world` pass on version 36 (2 191 s, release,
+  the container busy with other work).
+- **The full suite** passes on version 36: vox-core 311, vox-mesh 76,
+  vox-worldgen 176, vox-render 21, vox-app 20.
+- **Cost**, in the container, release, the same probes in both builds
+  (`creation_cost`, `generation_cost`), version 31 (M17's end) against
+  36, each run twice alternately and the best kept:
+  - world creation (the network), three seeds: 16.1 / 16.6 / 16.1 s
+    against 18.7 / 17.8 / 17.4 s, **+8% to +16%, within the 20%
+    budget**. (Task 2's "+28%" was from a different measure, the network
+    alone timed in one build after the other; these probes, side by side,
+    supersede it.)
+  - chunk generation, the surface chunks of 48 chunk columns: 2.22 ms a
+    column against 2.87, **+29%, over the ~15% budget**. The runs vary by
+    a quarter between repeats, so the overage is rough, but it is there.
+  - the LOD's ground, a node at stride 2 / 16 / 128: 4.9 / 19.4 / 22.9
+    ms against 7.7 / 23.0 / 28.6, +56% / +19% / +25%. Task 2 put the
+    column's strata into `ground()` (the stripping layer needs the rock
+    at the ground), which the LOD pays at every sample.
+- **Gallery** (`docs/gallery/m18/`): the erosion-by-rock map, the
+  rock-relief map of the world and a fold belt, a mesa on its caprock in
+  section, the karst map of the world and three windows, a rift before
+  and after its beds followed the scarps, a salt dome's hill and hollow.
+
+### Criteria
+
+1. **ADR first:** ADR-0030, written before task 1, with an *As built*
+   for each task; the tunables are fields of the `Params` of the
+   geology, the elevation and the karst layer. **Met, pending
+   acceptance.**
+2. **Instruments:** `erosion_rock_map`, `strip_map` (the rock-relief
+   map), `karst_map`, `cross_section` (scarps and domes); the readout
+   names cuestas, hogbacks, structural benches and the five karst forms.
+   **Met.**
+3. **Landscape reflects rock:** `hard_rock_stands_above_soft` (hard
+   stands 16–18 higher, three worlds), `stripping_stops_on_resistant_beds`
+   (never raises, never past its depth). **Met.**
+4. **Rivers obey the rock:** `valleys_are_cut_deeper_in_soft_rock`
+   (soft rock cut 0.8 deeper than uniform, hard 10.9 shallower). Steeper
+   reaches and narrower walls in hard rock follow from the same
+   erodibility (incision scaled by it, wall slope `0.6/√k`), but no test
+   measures a knickpoint or a valley's width by rock. **Met in substance;
+   a test of knickpoints and widths is missing.**
+5. **M15's landforms on their rock:** `landforms_stand_on_their_rock`
+   (every mesa top and bench on caprock, inselbergs and tors on plutonic
+   or high-grade rock, three worlds); canyons need a caprock within 120
+   blocks (task 1). **Met.**
+6. **Karst where Earth has it:** `karst_only_where_earth_has_it`.
+   **Met.**
+7. **Scarps and domes:** `rift_walls_step_down_in_faults`,
+   `rift_beds_step_at_the_scarps`,
+   `salt_domes_rise_from_salt_and_pierce_only_younger`. **Met.**
+8. **The earlier milestones hold:** every biome and landform in every
+   world; the M14 suite; the M16 and M17 tests. Those changed on purpose
+   are listed in each task's *As built*: `the_same_bed_on_both_walls_of_a_valley`
+   (90%, was 97%), `mesas_stand_only_on_flash_flood_uplands` (twice),
+   `rivers_build_no_walls` (1 in 1 000, was 1 in 2 000),
+   `inselbergs_stand_on_weathered_plains`, `domes_are_massifs_not_blobs`,
+   `mesa_walls_show_beds_to_the_floor`, `rivers_run_in_valleys_not_slots`
+   (twice), `no_dry_lines_cross_a_pond`, `volcanic_beaches_are_black`.
+   One water bug of M14's was found and fixed (task 4: a pond against the
+   sea's shore). **Met.**
+9. **Sound and fast:** determinism and independence hold (the standing
+   tests); `GENERATOR_VERSION` 31 → 36, one a task, each pinned. World
+   creation +8% to +16%, within budget. Chunk generation **+29%**, over
+   the ~15% budget, and the LOD's ground +19% to +56%. `--bench` is the
+   owner's. **Not met for chunk generation; the owner's bench decides
+   whether it is won back before the next milestone.**
+10. **The owner's walk:** to come.
+
+### For the walk
+
+Default world (seed `0x7e22ac0de`); the readout names the landform. Sites
+from `walk_sites` (`map.rs`; a 1 024-block grid over the world):
+
+- **A cuesta** from its back to its scarp: (30 617, 29), (36 817, 29).
+  **A hogback**: (37 617, 29), (42 417, 29). **A structural bench**:
+  (62 017, 29). The north-east continent's fold belt, its ridges and
+  strike valleys: `WIN=128000,40000,10000` in the gallery.
+- **Mesas on their caprock**: (39 617, 17 229) (the section in the
+  gallery), (134 817, 16 429); **talus** under one: (135 017, 16 429).
+- **A river through hard rock into soft**: the erosion-by-rock map's
+  blue belts (orogen cores, batholiths) where a river leaves them.
+- **A karst plateau of dolines**: (31 217, 29), (37 417, 29); an uvala
+  at (37 217, 29). **Limestone pavement**: (38 017, 629), and the
+  gallery's window at (147 200, 37 120). **Tower karst**: (147 217, 229),
+  (132 817, 29); **cone karst**: (61 017, 29), (117 017, 29).
+- **A rift's fault scarps**: across (107 000–110 500, 131 991), the
+  section in the gallery.
+- **Salt domes**: (58 217, 47 629) (a hill), the hollow at
+  (78 400, 144 571).
+- **Inselbergs and tors**, now rare: (30 617, 4 629), (59 017, 22 229);
+  tors (131 617, 41 629), (77 017, 116 029).
+
+### What it carries forward
+
+- **Chunk generation is about 29% slower than M17's, and the LOD's
+  ground 19–56%**: every `ground()` now builds the column's strata for
+  the stripping layer. With M17's own 18% this is about 50% over M16's.
+  A faster column function (`Geology::units`, strata built from it) is
+  the lasting fix for both; it is the first thing to take up if the
+  owner's bench shows it.
+- **No test of knickpoints or valley width by rock** (criterion 4).
+- **Hanging tributaries** raise a bank to hold their pool at a gorge's
+  lip, 618 columns in the default world (task 2): a place to look on the
+  walk, and a candidate for a fix of its own.
+- **Karst has no plumbing**: dolines are dry hollows and rivers flow on
+  the limestone. Milestone 19 (caves and groundwater) connects them.

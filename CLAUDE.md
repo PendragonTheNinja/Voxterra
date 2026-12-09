@@ -350,12 +350,17 @@ belongs in the milestone's retrospective.*
      `v0.16.0-m16`, `v0.17.0-m17` (`docs/releases.md`).
 
   Meanwhile, at the owner's word (2026-12-08: "all of the geology
-  milestones"), milestone 18, *Rock Shapes the Land*, is in progress
-  (`docs/milestones/18-rock-shapes-the-land.md`, ADR-0030 proposed):
-  tasks 1 (rock in the erosion stage, v32), 2 (stripping to resistant
-  beds, v33), 3 (M15's landforms on their rock, v34), 4 (karst, v35)
-  and 5 (fault scarps and salt domes, v36) are built; world creation is ~28% over M17's, against a 20% budget
-  (the spec's *Task 2 as built*).
+  milestones"), milestone 18, *Rock Shapes the Land*
+  (`docs/milestones/18-rock-shapes-the-land.md`, ADR-0030 proposed), is
+  **built** (2026-12-09, v32–v36: rock in erosion, stripping to
+  resistant beds, landforms on their rock, karst, fault scarps and salt
+  domes; its retrospective draft has the walk's sites). World creation
+  is within its budget; chunk generation is ~29% slower than M17's
+  (budget ~15%), the place to win it back being the column's strata.
+  Milestone 19, *Caves and Groundwater*
+  (`docs/milestones/19-caves-and-groundwater.md`, ADR-0031 proposed), is
+  in progress: the water table (task 1) and solution caves (task 2,
+  v37) are built.
 - **Open decision records:** ADR-0022 (relight and mesh off the frame) is
   proposed and its gate is met: the passes hold the frame thread ~320 ms
   of every sprinting second, and the 1% low is 72–77 fps against a median
