@@ -1059,6 +1059,9 @@ impl App {
         } else {
             format!("water table {table} down")
         };
+        if self.session.generator.contact_spring(x, z) {
+            table = format!("contact spring, {table}");
+        }
         // And the cave the camera is in, if it is in one.
         let y = self.camera.position.y.floor() as i64;
         if let Some((part, level)) = self.session.generator.cave_at(x, y, z) {

@@ -81,6 +81,13 @@ const CHAMBER_FLAT: f64 = 0.35;
 /// above it, and a shaft's radius.
 const SHAFT_SHARE: f64 = 0.5;
 const SHAFT_RADIUS: (f64, f64) = (1.3, 2.6);
+/// Karst springs (task 3): the share of the present level's nodes whose
+/// water comes out by a passage of their own to the river, lake or sea
+/// that sets their base level, if it is within this reach, blocks; and
+/// the passage's half-width.
+const SPRING_SHARE: f64 = 0.5;
+const SPRING_REACH: f64 = 320.0;
+const SPRING_RADIUS: (f64, f64) = (1.5, 3.0);
 const SALT: u64 = 0xCA7E_0019;
 
 /// What part of a system a shape is.
@@ -89,6 +96,8 @@ pub enum Part {
     Passage,
     Chamber,
     Shaft,
+    /// The present level's way out to its spring (task 3).
+    Spring,
 }
 
 impl Part {
@@ -97,6 +106,7 @@ impl Part {
             Part::Passage => "passage",
             Part::Chamber => "chamber",
             Part::Shaft => "shaft",
+            Part::Spring => "spring passage",
         }
     }
 }
@@ -183,9 +193,15 @@ impl Caves {
 
     /// A cell's column and nodes. Coordinates are in the frame of `i`, `j`
     /// (any lap), so shapes built from them sit where the asking chunk is.
+    fn column(&self, i: i64, j: i64) -> (f64, f64) {
+        (
+            (i as f64 + 0.2 + 0.6 * self.h(i, j, 1)) * self.cw,
+            (j as f64 + 0.2 + 0.6 * self.h(i, j, 2)) * self.ch,
+        )
+    }
+
     fn cell(&self, g: &Generator, i: i64, j: i64) -> Cell {
-        let x = (i as f64 + 0.2 + 0.6 * self.h(i, j, 1)) * self.cw;
-        let z = (j as f64 + 0.2 + 0.6 * self.h(i, j, 2)) * self.ch;
+        let (x, z) = self.column(i, j);
         let mut cell = Cell {
             x,
             z,
@@ -330,7 +346,80 @@ impl Caves {
                 }
             }
         }
+        // Springs reach farther than passages: their cells are looked at
+        // over a wider ring, cheaply first (the hash, then the outlet's
+        // place), and only those that could reach the box build their
+        // cell.
+        let ring = (SPRING_REACH / self.cw.min(self.ch)).ceil() as i64 + 1;
+        for j in j_lo + 1 - ring..j_hi + ring {
+            for i in i_lo + 1 - ring..i_hi + ring {
+                if self.h(i, j, 70) >= SPRING_SHARE {
+                    continue;
+                }
+                let (x, z) = self.column(i, j);
+                let Some(out) = self.outlet(g, x, z) else {
+                    continue;
+                };
+                let pad = RADIUS.1.max(SPRING_RADIUS.1) + WOBBLE * SPRING_REACH;
+                if x.max(out.0) + pad < bx0
+                    || x.min(out.0) - pad > bx1
+                    || z.max(out.1) + pad < bz0
+                    || z.min(out.1) - pad > bz1
+                {
+                    continue;
+                }
+                let c = match at(i, j) {
+                    Some(c) => *c,
+                    None => self.cell(g, i, j),
+                };
+                let Some(y) = c.levels[0] else {
+                    continue;
+                };
+                shapes.extend(
+                    self.spring(i, j, [c.x, y, c.z], out)
+                        .into_iter()
+                        .filter(near),
+                );
+            }
+        }
         shapes
+    }
+
+    /// Where a node's water comes out: its outlet's place and level, if
+    /// that is a river, lake or sea within [`SPRING_REACH`] and no higher
+    /// than the node can be.
+    fn outlet(&self, g: &Generator, x: f64, z: f64) -> Option<(f64, f64, f64)> {
+        let (ox, oz, level) = g.groundwater().outlet(x.floor() as i64, z.floor() as i64)?;
+        let d = (ox - x).hypot(oz - z);
+        (8.0..=SPRING_REACH)
+            .contains(&d)
+            .then_some((ox, oz, level as f64))
+    }
+
+    /// A karst spring's passage (task 3): from the present level's node
+    /// to its outlet, falling to the outlet's water level, bent as a
+    /// passage is. Where the valley side cuts it, it opens: the spring.
+    fn spring(&self, i: i64, j: i64, a: [f64; 3], out: (f64, f64, f64)) -> [Shape; 2] {
+        let b = [out.0, out.2.min(a[1]), out.1];
+        let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+        let bend = WOBBLE * (2.0 * self.h(i, j, 71) - 1.0);
+        let m = [
+            (a[0] + b[0]) / 2.0 - dz * bend,
+            (a[1] + b[1]) / 2.0,
+            (a[2] + b[2]) / 2.0 + dx * bend,
+        ];
+        let rh = SPRING_RADIUS.0 + (SPRING_RADIUS.1 - SPRING_RADIUS.0) * self.h(i, j, 72);
+        let rv = rh * FLAT.1;
+        let lift = |p: [f64; 3]| [p[0], p[1] + rv - 1.0, p[2]];
+        let part = |a, b| Shape {
+            a: lift(a),
+            b: lift(b),
+            rh,
+            rv,
+            part: Part::Spring,
+            level: 0,
+        };
+        [part(a, m), part(m, b)]
     }
 
     /// A passage between two nodes: two capsules, bent at the middle.
@@ -503,6 +592,84 @@ mod world_tests {
             }
             assert!(carved > 0, "{pos:?} has no cave");
         }
+    }
+
+    /// Karst springs (M19 criterion 6): each spring passage runs from a
+    /// node of the present level to the water that sets its base level,
+    /// and where it is open, its mouth is on a valley side below the hill
+    /// over its node, at most a passage's height over the water table
+    /// there, and its water stands at the table.
+    #[test]
+    fn karst_springs_open_on_valley_sides() {
+        let g = Generator::new(0x7e22ac0de, WorldShape::DEFAULT);
+        let (x0, z0, size) = (145_200, 35_120, 4_000);
+        let shapes = g.caves.shapes_near(&g, x0, z0, x0 + size, z0 + size);
+        // A spring's two capsules share their size.
+        let mut springs: Vec<Vec<&Shape>> = Vec::new();
+        for s in shapes.iter().filter(|s| s.part == Part::Spring) {
+            assert_eq!(s.level, 0);
+            match springs
+                .iter_mut()
+                .find(|v| v[0].rh == s.rh && v[0].rv == s.rv)
+            {
+                Some(v) => v.push(s),
+                None => springs.push(vec![s]),
+            }
+        }
+        let mut open = 0;
+        for spring in &springs {
+            let node = spring
+                .iter()
+                .map(|s| s.a)
+                .find(|a| !spring.iter().any(|t| t.b == *a))
+                .expect("a spring starts at a node");
+            let hill = g.ground(node[0] as i64, node[2] as i64).0.height;
+            let mut mouth = None;
+            for s in spring {
+                let len = (s.b[0] - s.a[0]).hypot(s.b[2] - s.a[2]).ceil() as usize;
+                for k in 0..=len {
+                    let t = k as f64 / len.max(1) as f64;
+                    let (x, z) = (
+                        (s.a[0] + (s.b[0] - s.a[0]) * t).floor() as i64,
+                        (s.a[2] + (s.b[2] - s.a[2]) * t).floor() as i64,
+                    );
+                    let (gs, gw) = g.ground(x, z);
+                    if gw.body == crate::drainage::Body::Dry
+                        && g.cave_at(x, gs.height, z)
+                            .is_some_and(|c| c.0 == Part::Spring)
+                    {
+                        mouth.get_or_insert((x, gs.height, z));
+                    }
+                }
+            }
+            let Some((x, y, z)) = mouth else {
+                continue;
+            };
+            open += 1;
+            assert!(
+                y < hill,
+                "spring mouth ({x}, {y}, {z}) not below its hill {hill}"
+            );
+            let table = g.water_table(x, z);
+            let top = spring
+                .iter()
+                .map(|s| s.a[1].max(s.b[1]) + s.rv)
+                .fold(f64::MIN, f64::max);
+            assert!((y as f64) <= top, "({x}, {y}, {z}) over the passage");
+            for wy in table - 3..=y {
+                if g.cave_at(x, wy, z).is_some() {
+                    let b = g.block_at(x, wy, z);
+                    let want = if wy <= table {
+                        blocks::WATER
+                    } else {
+                        blocks::AIR
+                    };
+                    assert_eq!(b, want, "({x}, {wy}, {z}), table {table}");
+                }
+            }
+        }
+        eprintln!("{} spring passages, {open} open", springs.len());
+        assert!(open >= 5, "{open} of {} springs open", springs.len());
     }
 
     /// Caves need a reason (M19 criteria 4 and 5): in chunks through the

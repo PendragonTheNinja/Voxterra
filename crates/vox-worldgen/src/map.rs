@@ -2027,6 +2027,7 @@ mod geology_map {
         let colour = |level: u8, part: Part| -> [u8; 3] {
             match (part, level) {
                 (Part::Shaft, _) => [255, 255, 255],
+                (Part::Spring, _) => [0, 235, 235],
                 (_, 0) => [40, 120, 255],
                 (_, 1) => [40, 200, 80],
                 (_, 2) => [250, 180, 30],
@@ -2035,7 +2036,7 @@ mod geology_map {
         };
         // Lowest level first, so the higher ones show over them.
         let mut order: Vec<&crate::caves::Shape> = shapes.iter().collect();
-        order.sort_by_key(|s| (s.part == Part::Shaft, s.level));
+        order.sort_by_key(|s| (s.part == Part::Spring, s.part == Part::Shaft, s.level));
         let mut counts = [0usize; 4];
         let mut length = [0.0f64; 4];
         for s in &order {
@@ -2075,6 +2076,33 @@ mod geology_map {
                 }
             }
         }
+        // Contact springs (task 3): magenta squares.
+        let seeps: Vec<_> = g
+            .seeps
+            .sites_in(x0, z0, x0 + size, z0 + size)
+            .into_iter()
+            .filter(|s| g.seep_level(*s).is_some())
+            .collect();
+        for s in &seeps {
+            let (i, j) = (
+                ((s.x - x0) as f64 / per) as i64,
+                ((s.z - z0) as f64 / per) as i64,
+            );
+            for dj in -3..=3 {
+                for di in -3..=3 {
+                    let (i, j) = (i + di, j + dj);
+                    if i >= 0 && j >= 0 && (i as usize) < px && (j as usize) < px {
+                        let k = j as usize * px + i as usize;
+                        img[k * 3..k * 3 + 3].copy_from_slice(&[230, 40, 230]);
+                    }
+                }
+            }
+        }
+        let springs = shapes.iter().filter(|s| s.part == Part::Spring).count() / 2;
+        println!(
+            "{springs} karst spring passages, {} contact springs",
+            seeps.len()
+        );
         println!(
             "{} shapes in {:.1} s; by level {counts:?}; passage length by level {:?} blocks",
             shapes.len(),

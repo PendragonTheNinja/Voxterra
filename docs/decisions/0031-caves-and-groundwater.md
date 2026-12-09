@@ -155,3 +155,38 @@ block, a hint, and the session's tests check it with a cave.
   junctions; per-column water, from the table, cannot stand over air.
 - **A second LOD surface for caves.** Nothing to see at the distances
   the LOD draws.
+
+## As built: task 1 (2026-12-09)
+
+As §1–2, with the rise 0.15 under an aquifer and 0.55 under an
+aquitard, set per network cell by the rock at its centre's ground and
+blended between cells. No terrain change.
+
+## As built: task 2 (2026-12-09, version 37)
+
+As §3–4 and §6, with these numbers: cells of 96 blocks; a node kept in
+half the cells where the rock at its height is soluble, 12 blocks are
+over it and the ground is wet (rain 0.6–1.6 over the aridity threshold);
+passages 2.6–12 wide; chambers 16–52 across (§3 said up to 80); shafts
+only where every bed from the level to the doline's floor is soluble.
+No breakdown into the bed above a chamber yet. The tunables are
+constants in `caves.rs`, not yet a `Params`. §6's quick rejection is per
+chunk column: no soluble rock within 400 blocks under any of its
+columns' ground. The consequence "spawn placement must ask the chunk"
+was not checked: nothing yet places a player by the ground under a
+point but the bench's fixed sites, and there is no fall damage.
+
+## As built: task 3 (2026-12-09, version 38), amending §5
+
+- **Karst springs** as §5 implies and the milestone spec asks: a
+  passage from a node of the present level to the cell of the river,
+  lake or sea that sets its base level, within 320 blocks, for half the
+  nodes; it opens where a valley side cuts it.
+- **Contact springs are fed by a perched table**, not the regional one.
+  §2's table is a smooth field, tens of blocks down under most valley
+  sides; requiring it at a contact spring's pool left 11 springs in
+  1 600 km². A spring flows where an aquifer rests on an aquitard on a
+  valley side in a wet climate; its pool (a block deep, held by its rim
+  on every side) sets the table at its own columns, as every water body
+  does. Criterion 6's "no spring stands above the water table" holds in
+  that sense: at no column is the table below the water standing there.

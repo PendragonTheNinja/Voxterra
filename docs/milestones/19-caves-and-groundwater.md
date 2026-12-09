@@ -134,9 +134,11 @@ After M18 the world is solid below its surface:
    2026-12-09.**
 2. **Solution caves**: the node lattice, levels, passages, shafts and
    chambers; flooded below the water table; entrances at dolines; carved
-   in the chunks. One generator version.
+   in the chunks. One generator version. **Built 2026-12-09 (version
+   37).**
 3. **Springs**: karst springs where active levels meet valleys, contact
-   springs along aquifer outcrops. One generator version.
+   springs along aquifer outcrops. One generator version. **Built
+   2026-12-09 (version 38).**
 4. **Lava tubes.** One generator version.
 5. **Sea caves and rock shelters.** One generator version.
 6. **Every world, the LOD, the lighting in caves, the gallery, the
@@ -208,3 +210,105 @@ After M18 the world is solid below its surface:
 - Instruments: the readout's "water table N down"; `water_table_map`
   (gallery `task1-*`). Default world, dry land: depth quartiles 21 / 39 /
   68, 95th percentile 239.
+
+## Task 2 as built (2026-12-09, `GENERATOR_VERSION` 37)
+
+- **The lattice** (`caves.rs`): 96-block cells, each with one jittered
+  column where its nodes stand, one per level. Level 0 is the present
+  water table at that column; levels 1–3 stand a quarter, half and three
+  quarters of the way from it up to the ground. A node is kept in half
+  the cells where the rock at its height is soluble, at least 12 blocks
+  are over it and the column is wet enough (rain 0.6–1.6 over the
+  aridity threshold, as dolines read it).
+- **Passages** join a node to the same level's node in a neighbouring
+  cell: straight neighbours in half the cases, diagonals in 18%, so
+  systems branch rather than grid. Each is two capsules bent from the
+  straight line by up to 22% of its length, 2.6–12 wide, half to nine
+  tenths as high as wide, the floor a block under the level so level 0
+  carries a stream. **Climbs** join two levels in 40% of the cells with
+  both. **Chambers** open where three or more passages meet, 16–52
+  across and a third as high (ADR-0031 §3 said up to 80 across). **Shafts** join half the cells' highest
+  node to the centre of a doline or uvala above, 2.6–5.2 wide, only where
+  every bed from the level up to the ground is soluble, so every shaft
+  opens.
+- **Carving**: a block is cave only inside a shape, in soluble rock and
+  under the ground; it is water at or below the column's water table,
+  air above (ADR-0031 §4). No breakdown into the bed over a chamber yet.
+- **A chunk alone**: the shapes near a chunk column are built once and
+  kept with its ground (`ColumnGround`), from the cells within reach; a
+  column with no soluble rock in the 400 blocks under its ground asks
+  nothing. `generate_chunk` is the uncarved chunk and then the carve;
+  `block_at` carves too.
+- **Density**: a first version cut about 6 km of passage a square
+  kilometre of cavernous limestone, which made the rock a sponge; now
+  about 2.6.
+- Tests: `capsules_hold_what_they_should`, `only_soluble_rock_takes_caves`
+  (unit); `caves_only_in_soluble_rock_and_water_only_below_the_table`
+  (a window of the default world's karst: 94 000 air and 18 000 water
+  blocks carved, every one in soluble rock, water only at or under the
+  table; 45 shafts, each open to the sky); `caves_are_the_same_however_a_chunk_is_reached`
+  (criterion 9: a chunk alone and with its neighbours, and `block_at`,
+  agree). The fingerprint hashes twelve chunks through caves.
+- Instruments: `cave_map` (plan, coloured by level, water blue);
+  `cross_section` draws caves (air dark, water blue) and the water table
+  (cyan); the readout's "solution cave: passage, level 1".
+- **The LOD is unchanged** (ADR-0031 §7): caves do not touch `ground()`.
+- Cost (release, container, `generation_cost`): the surface chunks of a
+  block of karst country 5.3 ms a chunk column uncarved, 6.5 carved
+  (+22% where caves are); across the default probe's scattered columns
+  2.87 → 3.10 ms (+8%, the run also holding task 3's springs). World
+  creation is unchanged: the lattice is read per chunk.
+- The full suite ran with task 3 (version 38), below.
+- **Not yet**: the tunables are constants in `caves.rs`, not a `Params`
+  (criterion 1); task 6 moves them.
+
+## Task 3 as built (2026-12-09, `GENERATOR_VERSION` 38)
+
+- **Karst springs**: half the present level's nodes whose outlet (the
+  river of 1 m³/s, lake or sea that sets their base level,
+  `WaterTable::outlet`) lies 8–320 blocks off get a passage of their own
+  to it: two bent capsules 3–6 wide, falling from the node to the
+  outlet's level, carved like every passage only in soluble rock and
+  under the ground. Where a valley side cuts it, it opens: the stream
+  comes out of the hill at the water table. Their cells are looked at
+  over a wider ring than passages', cheaply first (a hash, then the
+  outlet's place), so only those that can reach a chunk build their
+  nodes. Readout: "solution cave: spring passage".
+- **Contact springs**: a 160-block lattice, one candidate site a cell.
+  A site flows where its pool and rim (1.5–3 radius, plus 1.5) are dry
+  land in a wet climate (rain over the aridity threshold), the rim
+  climbs 3 or more (a valley side), and the bed under the pool is an
+  aquitard with an aquifer resting on it within 6 blocks above, read in
+  the rim's highest column. The pool is cut a block deep at the lowest
+  ground of pool and rim, so the rim holds it on every side; it is water
+  of the same kind as M17's hot springs (`Body::Spring`). Readout:
+  "contact spring".
+- **A departure from ADR-0031 §5 and criterion 6's wording**: a contact
+  spring is fed by a *perched* table, the aquifer's own water held up by
+  the aquitard, which the regional table of task 1 does not hold (it is
+  a smooth field, 20–70 blocks down under most valley sides). Required to
+  stand within 3 blocks of the regional table, 11 sites in 1 600 km²
+  flowed. The spring's pool sets the table where it stands, as every
+  water body does, so no spring stands above the table at its own
+  column; the ADR's *As built* says so.
+- Default world, 40 × 40 km: 342 contact springs (one in about 5 km²);
+  a 4 km karst window: 29 spring passages, 18 of them open.
+- Tests: `karst_springs_open_on_valley_sides` (every open mouth below
+  the hill over its node and within its passage, its water at the table;
+  at least 5 open), `contact_springs_sit_on_their_contact` (every pool a
+  block deep, held on every side, the table at its level, an aquitard
+  floor under an aquifer; at least 100). The fingerprint hashes spring
+  passages and four contact springs' columns; it was checked to change
+  when the pools do.
+- Instruments: `cave_map` draws spring passages cyan and contact
+  springs as magenta squares.
+- **Found by the full suite** (the first with caves in it, so task 2's
+  too):
+  - `lod_surface_matches_full_resolution_in_every_biome`: a spring
+    passage ending under a pond carved the pond bed's top block, so full
+    resolution's bed stood a block under the LOD's. Under standing water
+    (a river, lake, spring or the sea) a cave now leaves the bed's top
+    block: the passage meets the water as a sump under it.
+  - `the_water_table_follows_the_ground` (task 1's test) still expected
+    the table under the seabed; task 2 made it the sea's level, where the
+    water stands. The test now says so (changed on purpose).

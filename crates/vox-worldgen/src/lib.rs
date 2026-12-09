@@ -93,6 +93,10 @@ pub struct Generator {
     karst: landform::Karst,
     /// The solution caves' lattice (milestone 19, ADR-0031 §3).
     caves: caves::Caves,
+    /// Contact springs' candidate sites (milestone 19 task 3).
+    seeps: groundwater::Seeps,
+    /// Each contact-spring site's pool level, once found: a speed-up only.
+    seep_levels: Arc<Mutex<SeepLevels>>,
     /// The noise that roughens karst towers' outlines (~40 blocks).
     karst_outline: elevation::LandformNoise,
     /// The noise that roughens inselbergs' outlines (~150 blocks).
@@ -111,9 +115,20 @@ pub struct Generator {
 /// largest radius the settings allow.
 const GROUND_CACHE_COLUMNS: usize = 256;
 
+/// Contact-spring sites' pool levels, by site.
+type SeepLevels = HashMap<(i64, i64), Option<i64>>;
+
 /// How far below a column's ground a cave can reach (milestone 19): the
 /// water table lies no deeper than this under any ground the world has.
 const CAVE_DEPTH: i64 = 400;
+
+/// The least climb across a contact spring's rim: a valley side.
+const SEEP_SLOPE: i64 = 3;
+/// How far above a contact spring's pool the aquifer's base may be.
+const SEEP_CONTACT: i64 = 6;
+/// How wet (rain over Köppen's aridity threshold) a contact spring's
+/// ground must be: enough rain to keep a perched table full.
+const SEEP_WET: f32 = 1.0;
 
 /// The ice age's weight ([`landform::glaciation`]) from which a column's
 /// subsoil is till: where the ice lay (M16 task 5).
@@ -658,7 +673,11 @@ pub enum DrainageSource {
 ///   present water table and three older ones in limestone, dolostone,
 ///   marble, gypsum and salt; chambers where they meet, climbs between
 ///   levels, shafts up to dolines; water below the table.
-pub const GENERATOR_VERSION: u32 = 37;
+///   38 — M19 task 3: springs (ADR-0031 §5). Karst springs: passages from
+///   the present level to the river, lake or sea that sets its base
+///   level, open where a valley side cuts them; contact springs: pools on
+///   valley sides where an aquifer rests on an aquitard, in wet climates.
+pub const GENERATOR_VERSION: u32 = 38;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -680,6 +699,8 @@ impl Generator {
             inselbergs: landform::Inselbergs::new(seed, shape),
             karst: landform::Karst::new(seed, shape),
             caves: caves::Caves::new(seed, shape),
+            seeps: groundwater::Seeps::new(seed, shape),
+            seep_levels: Arc::new(Mutex::new(HashMap::new())),
             outline: elevation::LandformNoise::new(shape, 150, 0xB0_0010),
             karst_outline: elevation::LandformNoise::new(shape, 40, 0xCA_0010),
             grooves: elevation::LandformNoise::new(shape, 12, 0xB0_0011),
@@ -885,7 +906,11 @@ impl Generator {
         (wx, wy, wz): (i64, i64, i64),
         table: &mut Option<i64>,
     ) -> Option<BlockId> {
-        if wy > g.0.height {
+        // Under standing water the bed's top block stays: a passage meets
+        // a river, lake or the sea as a sump under it, so the bed the LOD
+        // draws is the bed full resolution has (ADR-0031 §7).
+        let under_water = wet_top(&g.1) > g.0.height || g.0.height < SEA_LEVEL_BLOCKS;
+        if wy > g.0.height || (wy == g.0.height && under_water) {
             return None;
         }
         let p = [wx as f64 + 0.5, wy as f64 + 0.5, wz as f64 + 0.5];
@@ -1027,6 +1052,107 @@ impl Generator {
     /// built them, or using them if they are there
     /// ([`Self::landformed_in`]).
     fn ground_in(
+        &self,
+        wx: i64,
+        wz: i64,
+        strata: &OnceCell<geology::Strata>,
+    ) -> (elevation::Surface, Water) {
+        let (mut s, mut water) = self.unsprung_in(wx, wz, strata);
+        if let Some(site) = self.seeps.site_near(wx, wz)
+            && ((wx - site.x) as f64).hypot((wz - site.z) as f64) <= site.radius
+            && let Some(level) = self.seep_level(site)
+        {
+            s.height = level - 1;
+            water = Water {
+                level,
+                body: Body::Spring,
+                near: None,
+            };
+        }
+        (s, water)
+    }
+
+    /// Whether a column is a contact spring's pool (the readout's).
+    pub fn contact_spring(&self, wx: i64, wz: i64) -> bool {
+        self.seeps.site_near(wx, wz).is_some_and(|site| {
+            ((wx - site.x) as f64).hypot((wz - site.z) as f64) <= site.radius
+                && self.seep_level(site).is_some()
+        })
+    }
+
+    /// A contact spring's pool level (milestone 19 task 3, ADR-0031 §5),
+    /// if its site has one: the lowest ground over the pool and the rim
+    /// round it, so the rim holds it on every side; where all of it is
+    /// dry land in a wet climate, the slope across it is a valley side's,
+    /// and the bed under the pool is an aquitard with an aquifer resting
+    /// on it upslope. The water is the aquifer's perched table coming out
+    /// along the contact, which the regional table ([`Self::water_table`])
+    /// does not know of: where it stands, the spring's level is the table.
+    fn seep_level(&self, site: groundwater::SeepSite) -> Option<i64> {
+        let key = (site.x, site.z);
+        if let Ok(m) = self.seep_levels.lock()
+            && let Some(&v) = m.get(&key)
+        {
+            return v;
+        }
+        let v = self.find_seep_level(site);
+        if let Ok(mut m) = self.seep_levels.lock() {
+            if m.len() > 65_536 {
+                m.clear();
+            }
+            m.insert(key, v);
+        }
+        v
+    }
+
+    fn find_seep_level(&self, site: groundwater::SeepSite) -> Option<i64> {
+        let (s, w) = self.unsprung_in(site.x, site.z, &OnceCell::new());
+        if w.body != Body::Dry
+            || s.height <= SEA_LEVEL_BLOCKS + 1
+            || self.wetness(site.x, site.z, s.height) < SEEP_WET
+        {
+            return None;
+        }
+        let reach = site.radius + 1.5;
+        let r = reach.ceil() as i64;
+        let (mut low, mut top) = (i64::MAX, (i64::MIN, 0, 0));
+        for dz in -r..=r {
+            for dx in -r..=r {
+                let d = (dx as f64).hypot(dz as f64);
+                if d > reach {
+                    continue;
+                }
+                let (x, z) = (site.x + dx, site.z + dz);
+                let (s, w) = self.unsprung_in(x, z, &OnceCell::new());
+                if w.body != Body::Dry || s.height <= SEA_LEVEL_BLOCKS + 1 {
+                    return None;
+                }
+                if self.geology().vent_at(&self.elevation, x, z).is_some() {
+                    return None;
+                }
+                low = low.min(s.height);
+                if d > site.radius && s.height > top.0 {
+                    top = (s.height, x, z);
+                }
+            }
+        }
+        if top.0 - low < SEEP_SLOPE {
+            return None;
+        }
+        // The contact, read upslope where the beds stand above the pool:
+        // the pool's floor in an aquitard, and the next bed up an aquifer
+        // whose base is within reach above it.
+        let units = self.geology().units(&self.elevation, top.1, top.2);
+        let floor = units.at(low - 1).rock;
+        if groundwater::permeable(floor) {
+            return None;
+        }
+        let base = (low..=low + SEEP_CONTACT).find(|&y| units.at(y).rock != floor)?;
+        groundwater::permeable(units.at(base).rock).then_some(low)
+    }
+
+    /// [`Self::ground`] without contact springs.
+    fn unsprung_in(
         &self,
         wx: i64,
         wz: i64,
@@ -2682,7 +2808,8 @@ mod tests {
     }
 
     /// The water table obeys the checklist (M19 criterion 3): where water
-    /// stands it is the water's level; elsewhere it is below the ground;
+    /// stands it is the water's level (the sea's included); elsewhere it is
+    /// below the ground;
     /// it lies deeper under high ground than low, and nearer its base
     /// level under aquifers than under aquitards.
     #[test]
@@ -2700,6 +2827,10 @@ mod tests {
                     let wet = wet_top(&water);
                     if wet != i64::MIN {
                         assert_eq!(t, wet, "({x}, {z}): the table is the water's level");
+                        return None;
+                    }
+                    if s.height < SEA_LEVEL_BLOCKS {
+                        assert_eq!(t, SEA_LEVEL_BLOCKS, "({x}, {z}): under the sea, its level");
                         return None;
                     }
                     assert!(
@@ -2852,6 +2983,60 @@ mod tests {
             lakes >= 5 && checked > 500,
             "{lakes} lakes, {checked} columns"
         );
+    }
+
+    /// Contact springs (M19 criterion 6): each is a pool a block deep on a
+    /// valley side, held on every side by its rim, whose floor is an
+    /// aquitard with an aquifer's base within reach above it upslope; the
+    /// water table at the pool is its level.
+    #[test]
+    fn contact_springs_sit_on_their_contact() {
+        let g = Generator::new(0x0007_E22A_C0DE, WorldShape::DEFAULT);
+        let mut springs = 0;
+        for site in g.seeps.sites_in(0, 0, 40_000, 40_000) {
+            let Some(level) = g.seep_level(site) else {
+                continue;
+            };
+            springs += 1;
+            let reach = site.radius + 1.5;
+            let r = reach.ceil() as i64;
+            let mut top = (i64::MIN, 0, 0);
+            for dz in -r..=r {
+                for dx in -r..=r {
+                    let d = (dx as f64).hypot(dz as f64);
+                    let (x, z) = (site.x + dx, site.z + dz);
+                    let (s, w) = g.ground(x, z);
+                    if d <= site.radius {
+                        assert_eq!(w.body, Body::Spring, "({x}, {z})");
+                        assert_eq!((w.level, s.height), (level, level - 1), "({x}, {z})");
+                        assert_eq!(g.water_table(x, z), level, "({x}, {z})");
+                        for (ox, oz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                            let (n, nw) = g.ground(x + ox, z + oz);
+                            assert!(
+                                n.height >= level || (nw.body == Body::Spring && nw.level == level),
+                                "({x}, {z}) pool not held toward ({}, {})",
+                                x + ox,
+                                z + oz
+                            );
+                        }
+                    } else if d <= reach && s.height > top.0 {
+                        top = (s.height, x, z);
+                    }
+                }
+            }
+            assert!(top.0 - level >= SEEP_SLOPE, "{site:?}: not a valley side");
+            let units = g.geology().units(&g.elevation, top.1, top.2);
+            let floor = units.at(level - 1).rock;
+            assert!(!groundwater::permeable(floor), "{site:?}: floor {floor:?}");
+            assert!(
+                (level..=level + SEEP_CONTACT)
+                    .find(|&y| units.at(y).rock != floor)
+                    .is_some_and(|y| groundwater::permeable(units.at(y).rock)),
+                "{site:?}: no aquifer on the floor"
+            );
+        }
+        eprintln!("{springs} contact springs");
+        assert!(springs >= 100, "{springs} contact springs");
     }
 
     /// A hot spring's pool and its terraces' pools are held on every side
@@ -5212,11 +5397,24 @@ mod tests {
         // Caves (M19): scattered chunks almost never meet one, so chunks
         // through the shapes of a karst region, each kind of part.
         let caves = g.caves.shapes_near(&g, 147_000, 37_000, 148_000, 38_000);
-        for shape in caves.iter().step_by(11).take(12) {
+        let springs = caves
+            .iter()
+            .filter(|s| s.part == caves::Part::Spring)
+            .take(4);
+        for shape in caves.iter().step_by(11).take(12).chain(springs) {
             let c = |k: usize| (shape.a[k].floor() as i64) >> 5;
             let chunk = g.generate_chunk(ChunkPos::new(c(0), c(1), c(2)));
             for pos in LocalPos::iter() {
                 eat(&chunk.get(pos).0.to_le_bytes());
+            }
+        }
+        // Contact springs (M19 task 3): a few pools, column by column.
+        let seeps = g.seeps.sites_in(30_000, 0, 40_000, 4_000);
+        for site in seeps.iter().filter(|s| g.seep_level(**s).is_some()).take(4) {
+            for d in -4..=4 {
+                let (gs, gw) = g.ground(site.x + d, site.z);
+                eat(&gs.height.to_le_bytes());
+                eat(&wet_top(&gw).to_le_bytes());
             }
         }
         // Biomes and surfaces (M13), at enough scattered columns to land on
@@ -5291,7 +5489,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (37, 0xa6f1_2293_ef50_8e05);
+        const PINNED: (u32, u64) = (38, 0x6119_cd64_6675_6806);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),
