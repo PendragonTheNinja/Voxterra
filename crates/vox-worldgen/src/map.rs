@@ -1974,6 +1974,118 @@ mod geology_map {
         println!("wrote {}", path.display());
     }
 
+    /// Tool: solution caves in plan (M19 task 2, `cargo test -p
+    /// vox-worldgen --release cave_map -- --ignored --nocapture`;
+    /// `WIN=x,z,size`, `WIN_PX`). Over the ground's hillshade, each
+    /// passage, chamber and shaft by its level: the present water table's
+    /// blue, the older levels above it green, amber and red; shafts white.
+    /// Shapes, not carved blocks: a shape carves only its soluble rock.
+    #[test]
+    #[ignore]
+    fn cave_map() {
+        use crate::caves::Part;
+        use rayon::prelude::*;
+        let (g, _, dir) = map_world();
+        let _ = (g.climate(), g.process_map(), g.drainage(), g.groundwater());
+        let px: usize = std::env::var("WIN_PX")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1000);
+        let (cx, cz, size) = match std::env::var("WIN") {
+            Ok(s) => {
+                let v: Vec<i64> = s.split(',').map(|v| v.trim().parse().unwrap()).collect();
+                (v[0], v[1], v[2])
+            }
+            Err(_) => (147_200, 37_120, 4_000),
+        };
+        let (x0, z0) = (cx - size / 2, cz - size / 2);
+        let per = size as f64 / px as f64;
+        let started = std::time::Instant::now();
+        let shapes = g.caves.shapes_near(&g, x0, z0, x0 + size, z0 + size);
+        let heights: Vec<i64> = (0..px * px)
+            .into_par_iter()
+            .map(|k| {
+                let x = x0 + ((k % px) as f64 * per) as i64;
+                let z = z0 + ((k / px) as f64 * per) as i64;
+                g.surface_height(x, z)
+            })
+            .collect();
+        let mut img = vec![0u8; px * px * 3];
+        for k in 0..px * px {
+            let (i, j) = (k % px, k / px);
+            let h = heights[k];
+            let left = heights[j * px + i.saturating_sub(1)];
+            let up = heights[j.saturating_sub(1) * px + i];
+            let shade =
+                (150.0 + 12.0 * ((h - left) + (h - up)) as f64 / per).clamp(60.0, 230.0) as u8;
+            img[k * 3..k * 3 + 3].copy_from_slice(&if h <= SEA_LEVEL_BLOCKS {
+                [40, 60, 100]
+            } else {
+                [shade; 3]
+            });
+        }
+        let colour = |level: u8, part: Part| -> [u8; 3] {
+            match (part, level) {
+                (Part::Shaft, _) => [255, 255, 255],
+                (_, 0) => [40, 120, 255],
+                (_, 1) => [40, 200, 80],
+                (_, 2) => [250, 180, 30],
+                _ => [230, 50, 40],
+            }
+        };
+        // Lowest level first, so the higher ones show over them.
+        let mut order: Vec<&crate::caves::Shape> = shapes.iter().collect();
+        order.sort_by_key(|s| (s.part == Part::Shaft, s.level));
+        let mut counts = [0usize; 4];
+        let mut length = [0.0f64; 4];
+        for s in &order {
+            if s.part == Part::Passage {
+                let d = ((s.b[0] - s.a[0]).powi(2) + (s.b[2] - s.a[2]).powi(2)).sqrt();
+                length[s.level as usize] += d;
+            }
+            counts[s.level as usize] += 1;
+            let (lo, hi) = s.bounds();
+            let (i0, i1) = (
+                ((lo[0] - x0 as f64) / per).floor().max(0.0) as usize,
+                (((hi[0] - x0 as f64) / per).ceil() as usize).min(px),
+            );
+            let (j0, j1) = (
+                ((lo[2] - z0 as f64) / per).floor().max(0.0) as usize,
+                (((hi[2] - z0 as f64) / per).ceil() as usize).min(px),
+            );
+            for j in j0..j1 {
+                for i in i0..i1 {
+                    let (x, z) = (
+                        x0 as f64 + (i as f64 + 0.5) * per,
+                        z0 as f64 + (j as f64 + 0.5) * per,
+                    );
+                    // In plan: within its half-width of the segment.
+                    let (dx, dz) = (s.b[0] - s.a[0], s.b[2] - s.a[2]);
+                    let dd = dx * dx + dz * dz;
+                    let t = if dd > 0.0 {
+                        (((x - s.a[0]) * dx + (z - s.a[2]) * dz) / dd).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let (ex, ez) = (x - s.a[0] - t * dx, z - s.a[2] - t * dz);
+                    if ex * ex + ez * ez <= (s.rh.max(per * 0.7)).powi(2) {
+                        img[(j * px + i) * 3..(j * px + i) * 3 + 3]
+                            .copy_from_slice(&colour(s.level, s.part));
+                    }
+                }
+            }
+        }
+        println!(
+            "{} shapes in {:.1} s; by level {counts:?}; passage length by level {:?} blocks",
+            shapes.len(),
+            started.elapsed().as_secs_f64(),
+            length.map(|l| l.round() as i64)
+        );
+        let path = dir.join(format!("caves-{:x}-{cx}-{cz}-{size}.png", g.seed()));
+        write_png(&path, px as u32, px as u32, &img).unwrap();
+        println!("wrote {}", path.display());
+    }
+
     #[test]
     #[ignore]
     fn geology_map() {
@@ -2126,18 +2238,42 @@ mod geology_map {
         let rows = (((hi - lo) as f64) / per_row).ceil() as usize;
         let mut img = vec![0u8; px * rows * 3];
         let mut legend: BTreeMap<&'static str, [u8; 3]> = BTreeMap::new();
+        // Caves (M19): the shapes along the line, and the water table.
+        let caves = g
+            .caves
+            .shapes_near(&g, x0.min(x1), z0.min(z1), x0.max(x1), z0.max(z1));
         for (i, &(x, z)) in samples.iter().enumerate() {
             let units = g.units(x, z);
             let prov = super::geology_map::province_rgb(units.province);
+            let table = g.water_table(x, z);
+            let (px_, pz_) = (x as f64 + 0.5, z as f64 + 0.5);
+            let here: Vec<&crate::caves::Shape> = caves
+                .iter()
+                .filter(|s| {
+                    let (lo, hi) = s.bounds();
+                    px_ >= lo[0] && px_ <= hi[0] && pz_ >= lo[2] && pz_ <= hi[2]
+                })
+                .collect();
             for row in 0..rows {
                 let y = hi as f64 - (row as f64 + 0.5) * per_row;
                 let wy = y.floor() as i64;
+                let cave = !here.is_empty()
+                    && here.iter().any(|s| s.contains([px_, wy as f64 + 0.5, pz_]))
+                    && crate::caves::soluble(units.at(wy).rock);
                 let c = if wy > ground[i] {
                     if wy <= SEA_LEVEL_BLOCKS {
                         [60, 100, 170]
                     } else {
                         [210, 225, 240]
                     }
+                } else if cave {
+                    if wy <= table {
+                        [40, 90, 210]
+                    } else {
+                        [20, 20, 24]
+                    }
+                } else if wy == table && wy < ground[i] {
+                    [0, 210, 255]
                 } else {
                     let rock = units.at(wy).rock;
                     legend.insert(reg.get(rock).name, rock_rgb(&reg, rock));

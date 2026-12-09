@@ -19,6 +19,7 @@
 //!   the streamer regenerate instead of always loading from disk.
 
 pub mod biome;
+pub mod caves;
 pub mod climate;
 pub mod drainage;
 pub mod elevation;
@@ -90,6 +91,8 @@ pub struct Generator {
     deposits: landform::Deposits,
     inselbergs: landform::Inselbergs,
     karst: landform::Karst,
+    /// The solution caves' lattice (milestone 19, ADR-0031 §3).
+    caves: caves::Caves,
     /// The noise that roughens karst towers' outlines (~40 blocks).
     karst_outline: elevation::LandformNoise,
     /// The noise that roughens inselbergs' outlines (~150 blocks).
@@ -107,6 +110,10 @@ pub struct Generator {
 /// arriving, a ring one or two chunks thick at the load radius — at the
 /// largest radius the settings allow.
 const GROUND_CACHE_COLUMNS: usize = 256;
+
+/// How far below a column's ground a cave can reach (milestone 19): the
+/// water table lies no deeper than this under any ground the world has.
+const CAVE_DEPTH: i64 = 400;
 
 /// The ice age's weight ([`landform::glaciation`]) from which a column's
 /// subsoil is till: where the ice lay (M16 task 5).
@@ -137,6 +144,9 @@ struct ColumnGround {
     /// The strata the ground already built (the stripping layer's, M18),
     /// taken by the first [`Generator::column_strata`].
     seeded: Mutex<Vec<Option<geology::Strata>>>,
+    /// The cave shapes over the column's footprint (milestone 19), worked
+    /// out the first time a chunk of the stack asks.
+    caves: OnceLock<Box<[caves::Shape]>>,
 }
 
 /// The ground of the chunk columns generated most recently.
@@ -644,7 +654,11 @@ pub enum DrainageSource {
 ///   drop with the floor and break at each scarp; salt domes rise from
 ///   deep rock-salt beds through younger cover under gypsum caps, as
 ///   hills in dry climates and hollows in wet ones.
-pub const GENERATOR_VERSION: u32 = 36;
+///   37 — M19 task 2: solution caves (ADR-0031 §3–4). Passages along the
+///   present water table and three older ones in limestone, dolostone,
+///   marble, gypsum and salt; chambers where they meet, climbs between
+///   levels, shafts up to dolines; water below the table.
+pub const GENERATOR_VERSION: u32 = 37;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -665,6 +679,7 @@ impl Generator {
             deposits: landform::Deposits::new(seed, shape),
             inselbergs: landform::Inselbergs::new(seed, shape),
             karst: landform::Karst::new(seed, shape),
+            caves: caves::Caves::new(seed, shape),
             outline: elevation::LandformNoise::new(shape, 150, 0xB0_0010),
             karst_outline: elevation::LandformNoise::new(shape, 40, 0xCA_0010),
             grooves: elevation::LandformNoise::new(shape, 12, 0xB0_0011),
@@ -728,6 +743,7 @@ impl Generator {
             max_surface,
             strata: OnceLock::new(),
             seeded: Mutex::new(seeded),
+            caves: OnceLock::new(),
         });
         self.grounds.insert((cx, cz), Arc::clone(&column));
         column
@@ -808,15 +824,152 @@ impl Generator {
     /// network, held at least a block below the ground.
     pub fn water_table(&self, wx: i64, wz: i64) -> i64 {
         let (s, water) = self.ground(wx, wz);
-        let wet = wet_top(&water);
+        self.table_of(wx, wz, &s, &water)
+    }
+
+    /// [`Self::water_table`] given the column's ground: under the sea, the
+    /// sea's level.
+    fn table_of(&self, wx: i64, wz: i64, s: &elevation::Surface, water: &Water) -> i64 {
+        let wet = wet_top(water);
         if wet != i64::MIN {
             return wet;
+        }
+        if s.height < SEA_LEVEL_BLOCKS {
+            return SEA_LEVEL_BLOCKS;
         }
         let geology = self.geology();
         let table = self.groundwater().level(wx, wz, |x, z, h| {
             geology.units(&self.elevation, x, z).at(h).rock
         });
         (table.round() as i64).min(s.height - 1)
+    }
+
+    /// The cave shapes over a chunk column's footprint (ADR-0031 §6): none
+    /// where no column of it has soluble rock within [`CAVE_DEPTH`] of its
+    /// ground, so most of the world never asks the lattice.
+    fn column_caves<'a>(&self, ground: &'a ColumnGround, cx: i64, cz: i64) -> &'a [caves::Shape] {
+        ground.caves.get_or_init(|| {
+            let strata = self.column_strata(ground, cx, cz);
+            let any = strata.iter().zip(ground.cells.iter()).any(|(st, (s, _))| {
+                let mut found = false;
+                st.runs(s.height - CAVE_DEPTH, s.height, |_, _, rock| {
+                    found |= caves::soluble(rock);
+                });
+                found
+            });
+            if !any {
+                return Box::new([]);
+            }
+            let n = CHUNK_SIZE as i64;
+            let (x0, z0) = (cx * n, cz * n);
+            let (x1, z1) = ((x0 + n) as f64, (z0 + n) as f64);
+            self.caves
+                .shapes_near(self, x0, z0, x0 + n, z0 + n)
+                .into_iter()
+                .filter(|s| {
+                    let (lo, hi) = s.bounds();
+                    hi[0] >= x0 as f64 && lo[0] <= x1 && hi[2] >= z0 as f64 && lo[2] <= z1
+                })
+                .collect()
+        })
+    }
+
+    /// What a cave makes of a block, if one does (ADR-0031 §3–4): water at
+    /// or below the column's water table, air above, where the block is in
+    /// a shape and its rock is soluble, at or below the ground.
+    fn cave_block(
+        &self,
+        shapes: &[&caves::Shape],
+        g: &(elevation::Surface, Water),
+        strata: &geology::Strata,
+        (wx, wy, wz): (i64, i64, i64),
+        table: &mut Option<i64>,
+    ) -> Option<BlockId> {
+        if wy > g.0.height {
+            return None;
+        }
+        let p = [wx as f64 + 0.5, wy as f64 + 0.5, wz as f64 + 0.5];
+        if !shapes.iter().any(|s| s.contains(p)) || !caves::soluble(strata.rock(wy)) {
+            return None;
+        }
+        let t = *table.get_or_insert_with(|| self.table_of(wx, wz, &g.0, &g.1));
+        Some(if wy <= t { blocks::WATER } else { blocks::AIR })
+    }
+
+    /// The cave a block is in, as generated: its part and level (the
+    /// readout's, milestone 19). The seed's caves, not edits.
+    pub fn cave_at(&self, wx: i64, wy: i64, wz: i64) -> Option<(caves::Part, u8)> {
+        let ground = self.column_ground(wx >> 5, wz >> 5);
+        let k = ((wz & 31) * CHUNK_SIZE as i64 + (wx & 31)) as usize;
+        let shapes = self.column_caves(&ground, wx >> 5, wz >> 5);
+        let here: Vec<&caves::Shape> = shapes.iter().collect();
+        let strata = self.column_strata(&ground, wx >> 5, wz >> 5);
+        self.cave_block(&here, &ground.cells[k], &strata[k], (wx, wy, wz), &mut None)?;
+        let p = [wx as f64 + 0.5, wy as f64 + 0.5, wz as f64 + 0.5];
+        // A chamber or a shaft names the place over the passage it opens.
+        shapes
+            .iter()
+            .filter(|s| s.contains(p))
+            .max_by_key(|s| (s.part != caves::Part::Passage, std::cmp::Reverse(s.level)))
+            .map(|s| (s.part, s.level))
+    }
+
+    /// Carve a generated chunk's caves.
+    fn carve(&self, pos: ChunkPos, chunk: &mut Chunk) {
+        let ground = self.column_ground(pos.x, pos.z);
+        let origin = pos.origin();
+        let (y0, y1) = (origin.y, origin.y + CHUNK_SIZE as i64 - 1);
+        if y0 > ground.max_surface {
+            return;
+        }
+        let hits: Vec<&caves::Shape> = self
+            .column_caves(&ground, pos.x, pos.z)
+            .iter()
+            .filter(|s| {
+                let (lo, hi) = s.bounds();
+                hi[1] >= y0 as f64 && lo[1] <= (y1 + 1) as f64
+            })
+            .collect();
+        if hits.is_empty() {
+            return;
+        }
+        let strata = self.column_strata(&ground, pos.x, pos.z);
+        let mut carved = false;
+        for lz in 0..CHUNK_SIZE as u8 {
+            for lx in 0..CHUNK_SIZE as u8 {
+                let (wx, wz) = (origin.x + lx as i64, origin.z + lz as i64);
+                let (px, pz) = (wx as f64 + 0.5, wz as f64 + 0.5);
+                let here: Vec<&caves::Shape> = hits
+                    .iter()
+                    .copied()
+                    .filter(|s| {
+                        let (lo, hi) = s.bounds();
+                        px >= lo[0] && px <= hi[0] && pz >= lo[2] && pz <= hi[2]
+                    })
+                    .collect();
+                if here.is_empty() {
+                    continue;
+                }
+                let k = lz as usize * CHUNK_SIZE + lx as usize;
+                let mut table = None;
+                for ly in 0..CHUNK_SIZE as u8 {
+                    let wy = y0 + ly as i64;
+                    if let Some(b) = self.cave_block(
+                        &here,
+                        &ground.cells[k],
+                        &strata[k],
+                        (wx, wy, wz),
+                        &mut table,
+                    ) {
+                        chunk.set(LocalPos::new(lx, ly, lz), b);
+                        carved = true;
+                    }
+                }
+            }
+        }
+        if carved {
+            chunk.mark_unmodified();
+        }
     }
 
     /// [`Self::drainage`], read from the world folder's cache when it holds
@@ -1958,6 +2111,15 @@ impl Generator {
         let mut col = self.column_with(wx, wz, g);
         col.face = if cliff { face_depth(k, &height) } else { 0 };
         let strata = self.column_strata(&ground, wx >> 5, wz >> 5);
+        let here: Vec<&caves::Shape> = self
+            .column_caves(&ground, wx >> 5, wz >> 5)
+            .iter()
+            .collect();
+        if let Some(b) =
+            self.cave_block(&here, &ground.cells[k], &strata[k], (wx, wy, wz), &mut None)
+        {
+            return b;
+        }
         self.block_in(&col, wx, wy, wz, &strata[k])
     }
 
@@ -2079,6 +2241,13 @@ impl Generator {
     /// the common case far above the surface — return a uniform chunk for
     /// free (no per-voxel work, O(1) storage).
     pub fn generate_chunk(&self, pos: ChunkPos) -> Chunk {
+        let mut chunk = self.generate_uncarved(pos);
+        self.carve(pos, &mut chunk);
+        chunk
+    }
+
+    /// [`Self::generate_chunk`] before its caves are carved.
+    fn generate_uncarved(&self, pos: ChunkPos) -> Chunk {
         let origin = pos.origin();
         let chunk_min_y = origin.y;
         let chunk_max_y = origin.y + CHUNK_SIZE as i64 - 1;
@@ -5040,6 +5209,16 @@ mod tests {
                 }
             }
         }
+        // Caves (M19): scattered chunks almost never meet one, so chunks
+        // through the shapes of a karst region, each kind of part.
+        let caves = g.caves.shapes_near(&g, 147_000, 37_000, 148_000, 38_000);
+        for shape in caves.iter().step_by(11).take(12) {
+            let c = |k: usize| (shape.a[k].floor() as i64) >> 5;
+            let chunk = g.generate_chunk(ChunkPos::new(c(0), c(1), c(2)));
+            for pos in LocalPos::iter() {
+                eat(&chunk.get(pos).0.to_le_bytes());
+            }
+        }
         // Biomes and surfaces (M13), at enough scattered columns to land on
         // biome edges: a change to classification or materials shows here
         // even where it moves no height and misses the chunks above.
@@ -5112,7 +5291,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (36, 0x474f_6ba1_51e5_8ee7);
+        const PINNED: (u32, u64) = (37, 0xa6f1_2293_ef50_8e05);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

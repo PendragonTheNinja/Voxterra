@@ -1,0 +1,634 @@
+//! Solution caves (milestone 19 task 2, ADR-0031 §3–4).
+//!
+//! Rainwater, made acid by the soil, opens joints and bedding planes in
+//! soluble rock on its way down to the water table and out to a spring.
+//! Where the table stands a long time it cuts gently sloping passages
+//! along itself; when the valley deepens and the table drops, those are
+//! left dry above as a *level*, and a new one forms below. Shafts come
+//! down from the sinkholes at the surface; chambers open where passages
+//! meet.
+//!
+//! Here: a lattice of cells, each with one column where its nodes stand,
+//! one node per level: level 0 at the present water table, levels 1–3 at
+//! shares of the way from it up to the ground (the tables of old, higher
+//! base levels). Passages join a node to the same level's node in a
+//! neighbouring cell, by a hashed choice of neighbours, so systems
+//! branch; climbs join one level to the next in a cell; chambers open at
+//! nodes three or more passages meet; shafts come up to dolines. Every
+//! shape is a capsule (a chamber is one with its ends together), and a
+//! block is carved only where it is inside one and its rock is soluble,
+//! so passages follow the beds. All of it is a function of the lattice and
+//! the stage-1 fields: a chunk finds the shapes that cross it alone.
+
+use vox_core::registry as r;
+use vox_core::{BlockId, WorldShape};
+
+use crate::elevation::mix64;
+use crate::landform::KarstForm;
+use crate::{Generator, climate};
+
+/// Whether water dissolves caves out of a rock (`docs/geology.md` §11):
+/// limestone, dolostone and marble; gypsum and salt.
+pub fn soluble(rock: BlockId) -> bool {
+    matches!(
+        rock,
+        r::LIMESTONE
+            | r::FOSSIL_LIMESTONE
+            | r::DOLOSTONE
+            | r::STROMATOLITE
+            | r::MARBLE
+            | r::GYPSUM
+            | r::ROCK_SALT
+    )
+}
+
+/// Levels: the present water table's, and three older ones above it.
+pub const LEVELS: usize = 4;
+/// Blocks per lattice cell (roughly; the lattice tiles with the world).
+const CELL: i64 = 96;
+/// The former levels' heights: shares of the way from the present table
+/// up to the ground at a node.
+const SHARES: [f64; LEVELS - 1] = [0.25, 0.5, 0.75];
+/// The present level's node stands this far over the table: its passages'
+/// floors are a block under it ([`Caves::passage`]), so they carry a
+/// stream a block or two deep and their roofs are dry.
+const LEVEL0_LIFT: f64 = 0.0;
+/// Of the cells where the rock is soluble and wet, the share holding a
+/// node at each level.
+const KEEP: f64 = 0.5;
+/// How wet (rain over Köppen's aridity threshold) a site must be for
+/// caves, from nothing to the full share of nodes.
+const WET: (f32, f32) = (0.6, 1.6);
+/// The least rock over a node, blocks.
+const MIN_COVER: f64 = 12.0;
+/// A cell's passages to its neighbours: offset, and the share of them
+/// built where both nodes exist. A cell owns those toward higher `i`
+/// (and the straight one toward higher `j`), so each is built once.
+const EDGES: [(i64, i64, f64); 4] = [(1, 0, 0.5), (0, 1, 0.5), (1, 1, 0.18), (1, -1, 0.18)];
+/// The share of cells with nodes at two neighbouring levels where a climb
+/// joins them.
+const CLIMB: f64 = 0.4;
+/// A passage's half-width, blocks, and its half-height as a share of
+/// that: phreatic tubes round, bedding-plane passages flattened.
+const RADIUS: (f64, f64) = (1.3, 6.0);
+const FLAT: (f64, f64) = (0.5, 0.9);
+/// How far a passage bends from the straight line, a share of its length.
+const WOBBLE: f64 = 0.22;
+/// A chamber's half-width, blocks, and its half-height as a share.
+const CHAMBER: (f64, f64) = (8.0, 26.0);
+const CHAMBER_FLAT: f64 = 0.35;
+/// The share of cells whose highest node is joined by a shaft to a doline
+/// above it, and a shaft's radius.
+const SHAFT_SHARE: f64 = 0.5;
+const SHAFT_RADIUS: (f64, f64) = (1.3, 2.6);
+const SALT: u64 = 0xCA7E_0019;
+
+/// What part of a system a shape is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    Passage,
+    Chamber,
+    Shaft,
+}
+
+impl Part {
+    pub fn name(self) -> &'static str {
+        match self {
+            Part::Passage => "passage",
+            Part::Chamber => "chamber",
+            Part::Shaft => "shaft",
+        }
+    }
+}
+
+/// A capsule stretched in y: the points within `rh` of the segment `a`–`b`
+/// once heights are scaled by `rh / rv`. A chamber's ends coincide.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shape {
+    pub a: [f64; 3],
+    pub b: [f64; 3],
+    pub rh: f64,
+    pub rv: f64,
+    pub part: Part,
+    /// The level it was cut at (a shaft or climb: the lower).
+    pub level: u8,
+}
+
+impl Shape {
+    pub fn contains(&self, p: [f64; 3]) -> bool {
+        let s = self.rh / self.rv;
+        let d = [
+            self.b[0] - self.a[0],
+            (self.b[1] - self.a[1]) * s,
+            self.b[2] - self.a[2],
+        ];
+        let q = [p[0] - self.a[0], (p[1] - self.a[1]) * s, p[2] - self.a[2]];
+        let dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        let t = if dd > 0.0 {
+            ((q[0] * d[0] + q[1] * d[1] + q[2] * d[2]) / dd).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let e = [q[0] - t * d[0], q[1] - t * d[1], q[2] - t * d[2]];
+        e[0] * e[0] + e[1] * e[1] + e[2] * e[2] <= self.rh * self.rh
+    }
+
+    /// The box holding it: least and greatest corner.
+    pub fn bounds(&self) -> ([f64; 3], [f64; 3]) {
+        let r = [self.rh, self.rv, self.rh];
+        (
+            core::array::from_fn(|k| self.a[k].min(self.b[k]) - r[k]),
+            core::array::from_fn(|k| self.a[k].max(self.b[k]) + r[k]),
+        )
+    }
+}
+
+/// One lattice cell's column and its nodes' heights.
+#[derive(Clone, Copy, Debug)]
+struct Cell {
+    x: f64,
+    z: f64,
+    levels: [Option<f64>; LEVELS],
+}
+
+/// The cave lattice of one world.
+#[derive(Clone, Copy, Debug)]
+pub struct Caves {
+    seed: u64,
+    nx: i64,
+    nz: i64,
+    cw: f64,
+    ch: f64,
+}
+
+impl Caves {
+    pub fn new(seed: u64, shape: WorldShape) -> Self {
+        let nx = shape.cells_around_x(CELL) as i64;
+        let nz = shape.cells_around_z(CELL) as i64;
+        Self {
+            seed,
+            nx,
+            nz,
+            cw: shape.size_x() as f64 / nx as f64,
+            ch: shape.size_z() as f64 / nz as f64,
+        }
+    }
+
+    /// A hash in `[0, 1)` for a cell (any lap) and a purpose.
+    fn h(&self, i: i64, j: i64, n: u64) -> f64 {
+        let (li, lj) = (i.rem_euclid(self.nx) as u64, j.rem_euclid(self.nz) as u64);
+        let v = mix64(self.seed ^ SALT ^ (li << 32) ^ lj ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        (v >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// A cell's column and nodes. Coordinates are in the frame of `i`, `j`
+    /// (any lap), so shapes built from them sit where the asking chunk is.
+    fn cell(&self, g: &Generator, i: i64, j: i64) -> Cell {
+        let x = (i as f64 + 0.2 + 0.6 * self.h(i, j, 1)) * self.cw;
+        let z = (j as f64 + 0.2 + 0.6 * self.h(i, j, 2)) * self.ch;
+        let mut cell = Cell {
+            x,
+            z,
+            levels: [None; LEVELS],
+        };
+        let (xi, zi) = (x.floor() as i64, z.floor() as i64);
+        let (s, _) = g.ground(xi, zi);
+        if s.height <= vox_core::SEA_LEVEL_BLOCKS {
+            return cell;
+        }
+        let ground = s.height as f64;
+        let wet = climate::smoothstep(WET.0, WET.1, g.wetness(xi, zi, s.height)) as f64;
+        if wet <= 0.0 {
+            return cell;
+        }
+        let geology = g.geology();
+        let units = geology.units(g.elevation(), xi, zi);
+        let table = g
+            .groundwater()
+            .level(xi, zi, |x, z, h| {
+                geology.units(g.elevation(), x, z).at(h).rock
+            })
+            .min(ground as f32 - 1.0) as f64;
+        for k in 0..LEVELS {
+            let y = if k == 0 {
+                table + LEVEL0_LIFT
+            } else {
+                table + SHARES[k - 1] * (ground - table)
+            };
+            if self.h(i, j, 10 + k as u64) < KEEP * wet
+                && y <= ground - MIN_COVER
+                && soluble(units.at(y.round() as i64).rock)
+            {
+                cell.levels[k] = Some(y);
+            }
+        }
+        cell
+    }
+
+    /// Every shape that could reach the box of blocks `x0..x1`, `z0..z1`
+    /// (any lap), in that box's frame.
+    pub fn shapes_near(&self, g: &Generator, x0: i64, z0: i64, x1: i64, z1: i64) -> Vec<Shape> {
+        // A passage spans at most a diagonal cell, bent by WOBBLE, and is
+        // owned by the cell at its lower `i`: a ring of two cells round
+        // the box covers every owner, and one more their neighbours.
+        let reach = CHAMBER.1.max(RADIUS.1) + 2.0;
+        let i_lo = ((x0 as f64 - reach) / self.cw).floor() as i64 - 2;
+        let i_hi = ((x1 as f64 + reach) / self.cw).floor() as i64 + 1;
+        let j_lo = ((z0 as f64 - reach) / self.ch).floor() as i64 - 2;
+        let j_hi = ((z1 as f64 + reach) / self.ch).floor() as i64 + 2;
+        let w = (i_hi - i_lo + 1) as usize;
+        let cells: Vec<Cell> = (j_lo..=j_hi)
+            .flat_map(|j| (i_lo..=i_hi).map(move |i| (i, j)))
+            .map(|(i, j)| self.cell(g, i, j))
+            .collect();
+        let at = |i: i64, j: i64| -> Option<&Cell> {
+            (i >= i_lo && i <= i_hi && j >= j_lo && j <= j_hi)
+                .then(|| &cells[(j - j_lo) as usize * w + (i - i_lo) as usize])
+        };
+        let mut shapes = Vec::new();
+        let (bx0, bz0, bx1, bz1) = (
+            x0 as f64 - reach,
+            z0 as f64 - reach,
+            x1 as f64 + reach,
+            z1 as f64 + reach,
+        );
+        let near = |s: &Shape| {
+            let (lo, hi) = s.bounds();
+            hi[0] >= bx0 && lo[0] <= bx1 && hi[2] >= bz0 && lo[2] <= bz1
+        };
+        for j in j_lo + 1..j_hi {
+            for i in i_lo + 1..i_hi {
+                let c = at(i, j).expect("inside");
+                for k in 0..LEVELS {
+                    let Some(y) = c.levels[k] else {
+                        continue;
+                    };
+                    let a = [c.x, y, c.z];
+                    let mut degree = 0;
+                    // Its own passages, then those its neighbours own.
+                    for (e, &(di, dj, p)) in EDGES.iter().enumerate() {
+                        for (oi, oj, owner) in [(i, j, true), (i - di, j - dj, false)] {
+                            let (ni, nj) = if owner { (i + di, j + dj) } else { (oi, oj) };
+                            let Some(nb) = at(ni, nj) else {
+                                continue;
+                            };
+                            let Some(ny) = nb.levels[k] else {
+                                continue;
+                            };
+                            if self.h(oi, oj, 100 + 10 * e as u64 + k as u64) >= p {
+                                continue;
+                            }
+                            degree += 1;
+                            if owner {
+                                let s = self.passage(oi, oj, e, k, a, [nb.x, ny, nb.z]);
+                                shapes.extend(s.into_iter().filter(near));
+                            }
+                        }
+                    }
+                    if degree >= 3 {
+                        let rh = CHAMBER.0 + (CHAMBER.1 - CHAMBER.0) * self.h(i, j, 30 + k as u64);
+                        let rv = (rh * CHAMBER_FLAT).max(3.0);
+                        let centre = [c.x, y + rv * 0.6, c.z];
+                        let s = Shape {
+                            a: centre,
+                            b: centre,
+                            rh,
+                            rv,
+                            part: Part::Chamber,
+                            level: k as u8,
+                        };
+                        if near(&s) {
+                            shapes.push(s);
+                        }
+                    }
+                    // A climb to the level above, a narrow canyon.
+                    if k + 1 < LEVELS
+                        && let Some(up) = c.levels[k + 1]
+                        && self.h(i, j, 40 + k as u64) < CLIMB
+                    {
+                        let r = SHAFT_RADIUS.0
+                            + (SHAFT_RADIUS.1 - SHAFT_RADIUS.0) * self.h(i, j, 50 + k as u64);
+                        let s = Shape {
+                            a,
+                            b: [c.x + 4.0 * r, up, c.z],
+                            rh: r,
+                            rv: r,
+                            part: Part::Shaft,
+                            level: k as u8,
+                        };
+                        if near(&s) {
+                            shapes.push(s);
+                        }
+                    }
+                }
+                // A shaft from the highest node up to a doline nearby.
+                let top = (0..LEVELS).rev().find_map(|k| c.levels[k].map(|y| (k, y)));
+                if let Some((k, y)) = top
+                    && self.h(i, j, 60) < SHAFT_SHARE
+                {
+                    shapes.extend(self.shaft(g, i, j, c, k, y).into_iter().filter(near));
+                }
+            }
+        }
+        shapes
+    }
+
+    /// A passage between two nodes: two capsules, bent at the middle.
+    fn passage(&self, i: i64, j: i64, e: usize, k: usize, a: [f64; 3], b: [f64; 3]) -> [Shape; 2] {
+        let n = 200 + 10 * e as u64 + k as u64;
+        let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+        let bend = WOBBLE * (2.0 * self.h(i, j, n) - 1.0);
+        let m = [
+            (a[0] + b[0]) / 2.0 - dz * bend,
+            (a[1] + b[1]) / 2.0,
+            (a[2] + b[2]) / 2.0 + dx * bend,
+        ];
+        let rh = RADIUS.0 + (RADIUS.1 - RADIUS.0) * self.h(i, j, n + 1).powi(2);
+        let rv = rh * (FLAT.0 + (FLAT.1 - FLAT.0) * self.h(i, j, n + 2));
+        // The floor, not the middle, on the level: the stream runs on it.
+        let lift = |p: [f64; 3]| [p[0], p[1] + rv - 1.0, p[2]];
+        let part = |a, b| Shape {
+            a: lift(a),
+            b: lift(b),
+            rh,
+            rv,
+            part: Part::Passage,
+            level: k as u8,
+        };
+        [part(a, m), part(m, b)]
+    }
+
+    /// A shaft from a node up to the floor of a doline within reach of its
+    /// cell, if one has a bowl there: down the doline's middle to the
+    /// node's level, and along it to the node.
+    fn shaft(&self, g: &Generator, i: i64, j: i64, c: &Cell, k: usize, y: f64) -> Vec<Shape> {
+        let (xi, zi) = (c.x.floor() as i64, c.z.floor() as i64);
+        let centre = g
+            .karst
+            .doline_centres(xi, zi)
+            .into_iter()
+            .find(|&(dx, dz)| {
+                (dx - xi).abs() < self.cw as i64 / 2
+                    && (dz - zi).abs() < self.ch as i64 / 2
+                    && matches!(
+                        g.karst_form(dx, dz),
+                        Some(KarstForm::Doline | KarstForm::Uvala)
+                    )
+            });
+        let Some((dx, dz)) = centre else {
+            return Vec::new();
+        };
+        let ground = g.surface_height(dx, dz);
+        let top = ground as f64 + 2.0;
+        let r = SHAFT_RADIUS.0 + (SHAFT_RADIUS.1 - SHAFT_RADIUS.0) * self.h(i, j, 61);
+        let (sx, sz) = (dx as f64 + 0.5, dz as f64 + 0.5);
+        let floor = y + r - 1.0;
+        // Water cut it only through rock it dissolves: a shaft is there
+        // only if every bed from the doline's floor down to the level is.
+        let strata = g.geology().strata(g.elevation(), dx, dz);
+        let mut open = true;
+        strata.runs(y.floor() as i64, ground, |_, _, rock| open &= soluble(rock));
+        if !open {
+            return Vec::new();
+        }
+        vec![
+            Shape {
+                a: [sx, floor, sz],
+                b: [sx, top, sz],
+                rh: r,
+                rv: r,
+                part: Part::Shaft,
+                level: k as u8,
+            },
+            Shape {
+                a: [sx, floor, sz],
+                b: [c.x, floor, c.z],
+                rh: r + 0.5,
+                rv: r,
+                part: Part::Passage,
+                level: k as u8,
+            },
+        ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capsules_hold_what_they_should() {
+        let s = Shape {
+            a: [0.0, 0.0, 0.0],
+            b: [10.0, 0.0, 0.0],
+            rh: 3.0,
+            rv: 1.5,
+            part: Part::Passage,
+            level: 0,
+        };
+        assert!(s.contains([5.0, 1.4, 0.0]));
+        assert!(!s.contains([5.0, 1.6, 0.0]), "flattened in y");
+        assert!(s.contains([5.0, 0.0, 2.9]));
+        assert!(!s.contains([5.0, 0.0, 3.1]));
+        assert!(s.contains([12.9, 0.0, 0.0]) && !s.contains([13.1, 0.0, 0.0]));
+        let (lo, hi) = s.bounds();
+        assert_eq!((lo, hi), ([-3.0, -1.5, -3.0], [13.0, 1.5, 3.0]));
+    }
+
+    #[test]
+    fn only_soluble_rock_takes_caves() {
+        assert!(soluble(r::LIMESTONE) && soluble(r::GYPSUM) && soluble(r::MARBLE));
+        assert!(!soluble(r::GRANITE) && !soluble(r::SANDSTONE) && !soluble(r::SHALE));
+    }
+}
+
+#[cfg(test)]
+mod world_tests {
+    use super::*;
+    use crate::{SEA_LEVEL_BLOCKS, blocks};
+    use rayon::prelude::*;
+    use vox_core::{CHUNK_SIZE, ChunkPos, LocalPos, WorldShape};
+
+    /// A chunk carves the same caves alone as after its neighbours (M19
+    /// criterion 9), on another lap of the world too, and `block_at`
+    /// agrees with it.
+    #[test]
+    fn caves_are_the_same_however_a_chunk_is_reached() {
+        let shape = WorldShape::DEFAULT;
+        let fresh = || Generator::new(0x7e22ac0de, shape);
+        let g = fresh();
+        let (x0, z0) = (147_000, 37_000);
+        let shapes = g.caves.shapes_near(&g, x0, z0, x0 + 1_000, z0 + 1_000);
+        let picks: Vec<ChunkPos> = shapes
+            .iter()
+            .filter(|s| s.part == Part::Passage)
+            .step_by(9)
+            .take(3)
+            .map(|s| {
+                ChunkPos::new(
+                    (s.a[0] as i64) >> 5,
+                    (s.a[1] as i64) >> 5,
+                    (s.a[2] as i64) >> 5,
+                )
+            })
+            .collect();
+        assert!(!picks.is_empty());
+        let lap = shape.size_x() >> 5;
+        // One world reached through the neighbours (and on the next lap),
+        // and for each chunk a cold one that has generated nothing.
+        let after = fresh();
+        for pos in picks {
+            let alone = fresh().generate_chunk(pos);
+            for d in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                after.generate_chunk(ChunkPos::new(pos.x + d.0, pos.y, pos.z + d.1));
+            }
+            let near = after.generate_chunk(pos);
+            let other_lap = after.generate_chunk(ChunkPos::new(pos.x + lap, pos.y, pos.z));
+            let o = pos.origin();
+            let mut carved = 0;
+            for p in LocalPos::iter() {
+                assert_eq!(alone.get(p), near.get(p), "{pos:?} {p:?}");
+                assert_eq!(alone.get(p), other_lap.get(p), "{pos:?} {p:?}, next lap");
+                let (wx, wy, wz) = (
+                    o.x + i64::from(p.x()),
+                    o.y + i64::from(p.y()),
+                    o.z + i64::from(p.z()),
+                );
+                if g.cave_at(wx, wy, wz).is_some() {
+                    carved += 1;
+                    if carved % 7 == 0 {
+                        assert_eq!(alone.get(p), g.block_at(wx, wy, wz), "({wx}, {wy}, {wz})");
+                    }
+                }
+            }
+            assert!(carved > 0, "{pos:?} has no cave");
+        }
+    }
+
+    /// Caves need a reason (M19 criteria 4 and 5): in chunks through the
+    /// shapes of a karst region, every carved block is in soluble rock and
+    /// at or below the ground; it is water at or below its column's water
+    /// table and air above, so no carved column holds water over air; the
+    /// present level's passages carry water and the older ones are dry.
+    #[test]
+    fn caves_only_in_soluble_rock_and_water_only_below_the_table() {
+        let g = Generator::new(0x7e22ac0de, WorldShape::DEFAULT);
+        let (x0, z0, size) = (145_200, 35_120, 4_000);
+        let shapes = g.caves.shapes_near(&g, x0, z0, x0 + size, z0 + size);
+        let mut chunks: Vec<ChunkPos> = shapes
+            .iter()
+            .filter(|s| s.part != Part::Shaft)
+            .step_by(7)
+            .map(|s| {
+                let c = [
+                    (s.a[0] + s.b[0]) / 2.0,
+                    s.a[1].min(s.b[1]),
+                    (s.a[2] + s.b[2]) / 2.0,
+                ];
+                ChunkPos::new((c[0] as i64) >> 5, (c[1] as i64) >> 5, (c[2] as i64) >> 5)
+            })
+            .collect();
+        chunks.sort_by_key(|p| (p.x, p.y, p.z));
+        chunks.dedup();
+        let n = CHUNK_SIZE as i64;
+        let tallies: Vec<[usize; 4]> = chunks
+            .par_iter()
+            .map(|&pos| {
+                let carved = g.generate_chunk(pos);
+                let plain = g.generate_uncarved(pos);
+                let origin = pos.origin();
+                let mut t = [0usize; 4]; // air, water, level-0 water, older-level water
+                for lz in 0..n {
+                    for lx in 0..n {
+                        let (wx, wz) = (origin.x + lx, origin.z + lz);
+                        let (s, w) = g.ground(wx, wz);
+                        let table = g.table_of(wx, wz, &s, &w);
+                        let strata = g.geology().strata(g.elevation(), wx, wz);
+                        let mut below_air = false;
+                        for ly in 0..n {
+                            let wy = origin.y + ly;
+                            let p = LocalPos::new(lx as u8, ly as u8, lz as u8);
+                            let (b, was) = (carved.get(p), plain.get(p));
+                            if b == was {
+                                below_air = false;
+                                continue;
+                            }
+                            assert!(
+                                soluble(strata.rock(wy)),
+                                "({wx}, {wy}, {wz}) carved {:?}",
+                                strata.rock(wy)
+                            );
+                            assert!(wy <= s.height, "({wx}, {wy}, {wz}) carved over the ground");
+                            if b == blocks::WATER {
+                                assert!(
+                                    wy <= table,
+                                    "({wx}, {wy}, {wz}) water over the table {table}"
+                                );
+                                assert!(!below_air, "({wx}, {wy}, {wz}) water over air");
+                                t[1] += 1;
+                                let level = shapes
+                                    .iter()
+                                    .filter(|s| {
+                                        s.contains([
+                                            wx as f64 + 0.5,
+                                            wy as f64 + 0.5,
+                                            wz as f64 + 0.5,
+                                        ])
+                                    })
+                                    .map(|s| s.level)
+                                    .min();
+                                t[if level == Some(0) { 2 } else { 3 }] += 1;
+                            } else {
+                                assert_eq!(b, blocks::AIR);
+                                assert!(
+                                    wy > table || s.height < SEA_LEVEL_BLOCKS,
+                                    "({wx}, {wy}, {wz}) air under the table {table}"
+                                );
+                                t[0] += 1;
+                                below_air = true;
+                            }
+                        }
+                    }
+                }
+                t
+            })
+            .collect();
+        let t = tallies
+            .iter()
+            .fold([0; 4], |a, b| core::array::from_fn(|k| a[k] + b[k]));
+        eprintln!(
+            "{} shapes, {} chunks: carved {} air, {} water ({} on the present level, {} on older ones)",
+            shapes.len(),
+            chunks.len(),
+            t[0],
+            t[1],
+            t[2],
+            t[3]
+        );
+        assert!(t[0] > 10_000, "only {} blocks of passage", t[0]);
+        // Shafts (criterion 5): each comes down from the ground at its
+        // doline to its level, open all the way.
+        let shafts: Vec<&Shape> = shapes
+            .iter()
+            .filter(|s| s.part == Part::Shaft && s.a[0] == s.b[0] && s.a[2] == s.b[2])
+            .collect();
+        for s in &shafts {
+            let (x, z) = (s.a[0].floor() as i64, s.a[2].floor() as i64);
+            let ground = g.surface_height(x, z);
+            for y in (s.a[1].ceil() as i64)..=ground {
+                let b = g.block_at(x, y, z);
+                assert!(
+                    b == blocks::AIR || b == blocks::WATER,
+                    "shaft at ({x}, {z}) blocked at {y} by {b:?} (ground {ground})"
+                );
+            }
+        }
+        eprintln!(
+            "{} shafts, every one open from its doline to its level",
+            shafts.len()
+        );
+        assert!(!shafts.is_empty(), "no shafts");
+        assert!(t[2] > 0, "no stream on the present level");
+        assert!(t[3] * 10 <= t[1].max(1), "older levels hold water: {t:?}");
+    }
+}

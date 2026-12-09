@@ -252,6 +252,20 @@ impl Karst {
         best
     }
 
+    /// The centres of the doline sites round a column that could hold a
+    /// bowl, nearest first (milestone 19: where a cave's shaft comes up).
+    /// Whether one does is the dolines' own question ([`Self::doline`]).
+    pub fn doline_centres(&self, x: i64, z: i64) -> Vec<(i64, i64)> {
+        let mut out = Vec::new();
+        self.sites_near(1, &DOLINE, x, z, f64::INFINITY, |s| {
+            if (s.h[0] as f32) < DOLINE_DENSITY {
+                out.push((s.x.floor() as i64, s.z.floor() as i64));
+            }
+        });
+        out.sort_by_key(|&(sx, sz)| (sx - x).pow(2) + (sz - z).pow(2));
+        out
+    }
+
     /// How deep a pavement's grike is at a column: 0 on a clint.
     pub fn grike(&self, x: i64, z: i64) -> i64 {
         let (x, z) = (self.shape.canonical_x(x), self.shape.canonical_z(z));
