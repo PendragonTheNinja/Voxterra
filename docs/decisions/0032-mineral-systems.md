@@ -125,3 +125,16 @@ every surface block; nothing else in the LOD changes.
 - **Placers by walking upstream per column** at chunk time — correct
   but costs a walk up the network for every river chunk; one sweep at
   world creation costs once.
+
+## As built
+
+- **Task 1 (version 43).** §1 as written, with one block more than the
+  list: **clinker**, the baked rock over a burnt coal seam, coal's tell.
+  §2's lattices are `ore::Ores`, one per `Kind`, each a `Lattice` in
+  `ore::Params`; a body is a disc in plan with a ragged edge, the column's
+  beds choosing its host (a flow top, a salt bed's top, a bog's peat). A
+  chunk column keeps the deposits that reach it with its ground, as it
+  keeps caves, and lays them before its caves are cut. Every hash is taken
+  in the deposit's own frame, so the seam of the torus lays the same ore
+  on every lap. §6: the LOD asks the lattices for its tops at strides up
+  to 4 only; beyond that a body is a few cells wide.

@@ -399,6 +399,24 @@ impl Strata {
             .unwrap_or(self.beds.len() - 1)
     }
 
+    /// The stratum holding height `wy`: its lowest and highest block. The
+    /// top stratum runs up for ever (`i64::MAX`), the floor down
+    /// (`i64::MIN`).
+    pub fn bed(&self, wy: i64) -> (i64, i64) {
+        let k = self.index(wy);
+        let bottom = if k + 1 == self.beds.len() {
+            i64::MIN
+        } else {
+            i64::from(self.beds[k].0) + 1
+        };
+        let top = if k == 0 {
+            i64::MAX
+        } else {
+            i64::from(self.beds[k - 1].0)
+        };
+        (bottom, top)
+    }
+
     /// The rock at height `wy`, without the flint in chalk
     /// ([`rock_at`] adds it).
     pub fn rock(&self, wy: i64) -> BlockId {

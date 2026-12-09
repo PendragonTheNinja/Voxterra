@@ -365,6 +365,13 @@ belongs in the milestone's retrospective.*
   fall in, at the owner's word). Sea caves wait for cliffed
   coasts and flood-basalt tubes are left out (owner, 2026-12-09). Chunk
   generation +7% and world creation +6% over M18's.
+  Milestone 20, *Mineral Systems* (`docs/milestones/20-mineral-systems.md`,
+  ADR-0032 proposed), the last geology milestone, is **in progress**:
+  the world side only, checked with debug instruments (owner,
+  2026-12-09). Task 1 built (v43): 21 ore blocks, the deposit lattices,
+  native copper, bog iron, potash and clinker, the readout, the **O**
+  assay key, `ore_map` and ore in `cross_section`. Next: task 2, the
+  deposits around intrusions.
 - **Open decision records:** ADR-0022 (relight and mesh off the frame) is
   proposed and its gate is met: the passes hold the frame thread ~320 ms
   of every sprinting second, and the 1% low is 72–77 fps against a median
@@ -383,7 +390,7 @@ belongs in the milestone's retrospective.*
   phase 2.
 - **Starting a new session:** clone fresh, confirm `git log` (and any
   unmerged session branch) holds the commits this section names, and run
-  the tests. Expect vox-core 311, vox-mesh 76, vox-worldgen 187,
+  the tests. Expect vox-core 311, vox-mesh 76, vox-worldgen 190,
   vox-render 21 and vox-app 21 passing. The ignored
   `every_biome_in_every_world` and `every_landform_in_every_world` run in
   release, about 14 minutes together. Then start the first unchecked item.

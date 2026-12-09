@@ -29,6 +29,7 @@ pub mod landform;
 #[cfg(test)]
 mod map;
 pub mod materials;
+pub mod ore;
 pub mod tectonics;
 
 use std::cell::OnceCell;
@@ -93,6 +94,8 @@ pub struct Generator {
     karst: landform::Karst,
     /// The solution caves' lattice (milestone 19, ADR-0031 §3).
     caves: caves::Caves,
+    /// The ore deposits' lattices (milestone 20, ADR-0032 §2).
+    ores: ore::Ores,
     /// Contact springs' candidate sites (milestone 19 task 3).
     seeps: groundwater::Seeps,
     /// Each contact-spring site's pool level, once found: a speed-up only.
@@ -108,6 +111,11 @@ pub struct Generator {
     /// ([`GroundCache`]): a speed-up only, never a source of truth.
     grounds: Arc<GroundCache>,
 }
+
+/// The coarsest LOD stride whose tops show ore at the ground (ADR-0032
+/// §6): a gossan or a stain is tens of blocks across, a few cells at this
+/// stride and nothing beyond it.
+const ORE_TOP_STRIDE: i64 = 4;
 
 /// How many chunk columns [`GroundCache`] remembers: 64 KB each, so ~16 MB.
 /// Sized for the streamer's frontier — the columns whose layers are still
@@ -162,6 +170,9 @@ struct ColumnGround {
     /// The cave shapes over the column's footprint (milestone 19), worked
     /// out the first time a chunk of the stack asks.
     caves: OnceLock<Box<[caves::Shape]>>,
+    /// The ore deposits over the column's footprint (milestone 20), worked
+    /// out the first time a chunk of the stack meets one's depth.
+    ores: OnceLock<Box<[ore::Deposit]>>,
 }
 
 /// The ground of the chunk columns generated most recently.
@@ -689,7 +700,10 @@ pub enum DrainageSource {
 ///   42 — M19 follow-up: a chamber under less than 6 blocks of roof has
 ///   fallen in, a collapse doline (a cenote where it floods) over a heap
 ///   of breakdown on its floor.
-pub const GENERATOR_VERSION: u32 = 42;
+///   43 — M20 task 1: ore (ADR-0032): native copper in old basalt flow
+///   tops with malachite where they meet the air, bog iron in wetlands,
+///   potash at the tops of salt beds, clinker over burnt coal seams.
+pub const GENERATOR_VERSION: u32 = 43;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -711,6 +725,7 @@ impl Generator {
             inselbergs: landform::Inselbergs::new(seed, shape),
             karst: landform::Karst::new(seed, shape),
             caves: caves::Caves::new(seed, shape),
+            ores: ore::Ores::new(seed, shape),
             seeps: groundwater::Seeps::new(seed, shape),
             seep_levels: Arc::new(Mutex::new(HashMap::new())),
             outline: elevation::LandformNoise::new(shape, 150, 0xB0_0010),
@@ -777,6 +792,7 @@ impl Generator {
             strata: OnceLock::new(),
             seeded: Mutex::new(seeded),
             caves: OnceLock::new(),
+            ores: OnceLock::new(),
         });
         self.grounds.insert((cx, cz), Arc::clone(&column));
         column
@@ -923,6 +939,134 @@ impl Generator {
                 })
                 .collect()
         })
+    }
+
+    /// The ore deposits whose bodies reach a chunk column's footprint
+    /// (ADR-0032 §2).
+    fn column_ores<'a>(&self, ground: &'a ColumnGround, cx: i64, cz: i64) -> &'a [ore::Deposit] {
+        ground.ores.get_or_init(|| {
+            let n = CHUNK_SIZE as i64;
+            let (x0, z0) = (cx * n, cz * n);
+            self.ores
+                .near(self, x0, z0, x0 + n, z0 + n)
+                .into_boxed_slice()
+        })
+    }
+
+    /// A block as the ore bodies see it.
+    fn here<'a>(
+        &self,
+        g: &(elevation::Surface, Water),
+        strata: &'a geology::Strata,
+        (x, y, z): (i64, i64, i64),
+        base: BlockId,
+    ) -> ore::Here<'a> {
+        ore::Here {
+            x,
+            y,
+            z,
+            base,
+            strata,
+            ground: g.0.height,
+            body: g.1.body,
+        }
+    }
+
+    /// Lay a generated chunk's ore (ADR-0032 §1): in the deposits that
+    /// reach it, a share of the host's blocks become the mineral. Before
+    /// the caves, which cut ore as they cut rock.
+    fn mineralize(&self, pos: ChunkPos, chunk: &mut Chunk) {
+        let ground = self.column_ground(pos.x, pos.z);
+        let origin = pos.origin();
+        let (y0, y1) = (origin.y, origin.y + CHUNK_SIZE as i64 - 1);
+        if y0 > ground.max_surface {
+            return;
+        }
+        let deposits: Vec<&ore::Deposit> = self
+            .column_ores(&ground, pos.x, pos.z)
+            .iter()
+            .filter(|d| y1 >= ground.min_profile - d.kind.depth())
+            .collect();
+        if deposits.is_empty() {
+            return;
+        }
+        let strata = self.column_strata(&ground, pos.x, pos.z);
+        let params = self.ores.params();
+        let mut laid = false;
+        for lz in 0..CHUNK_SIZE as u8 {
+            for lx in 0..CHUNK_SIZE as u8 {
+                let (wx, wz) = (origin.x + lx as i64, origin.z + lz as i64);
+                let (px, pz) = (wx as f64 + 0.5, wz as f64 + 0.5);
+                let here: Vec<&ore::Deposit> = deposits
+                    .iter()
+                    .copied()
+                    .filter(|d| d.reach(px, pz) < 1.0)
+                    .collect();
+                if here.is_empty() {
+                    continue;
+                }
+                let k = lz as usize * CHUNK_SIZE + lx as usize;
+                let g = &ground.cells[k];
+                let lo =
+                    y0.max(g.0.height - here.iter().map(|d| d.kind.depth()).max().unwrap_or(0));
+                for wy in lo..=y1.min(g.0.height) {
+                    let ly = (wy - y0) as u8;
+                    let at = LocalPos::new(lx, ly, lz);
+                    let base = chunk.get(at);
+                    let h = self.here(g, &strata[k], (wx, wy, wz), base);
+                    if let Some(b) = ore::ore_block(here.iter().copied(), params, &h) {
+                        chunk.set(at, b);
+                        laid = true;
+                    }
+                }
+            }
+        }
+        if laid {
+            chunk.mark_unmodified();
+        }
+    }
+
+    /// The ore lattices (milestone 20), for tools and tests.
+    pub fn ores(&self) -> &ore::Ores {
+        &self.ores
+    }
+
+    /// The deposit a block is in and its grade there, as generated: the
+    /// assay key's answer (ADR-0032 §4). The seed's ore, not edits.
+    pub fn deposit_at(&self, wx: i64, wy: i64, wz: i64) -> Option<(ore::Kind, f64)> {
+        let ground = self.column_ground(wx >> 5, wz >> 5);
+        let k = ((wz & 31) * CHUNK_SIZE as i64 + (wx & 31)) as usize;
+        let strata = self.column_strata(&ground, wx >> 5, wz >> 5);
+        let base = {
+            let height = |k: usize| ground.cells[k].0.height;
+            let mut g = ground.cells[k];
+            let cliff = g.1.body == Body::Dry && !g.0.rock && is_cliff(k, 1, &height);
+            g.0.rock |= cliff;
+            let mut col = self.column_with(wx, wz, g);
+            col.face = if cliff { face_depth(k, &height) } else { 0 };
+            self.block_in(&col, wx, wy, wz, &strata[k])
+        };
+        let here = self.here(&ground.cells[k], &strata[k], (wx, wy, wz), base);
+        ore::deposit_of(
+            self.column_ores(&ground, wx >> 5, wz >> 5),
+            self.ores.params(),
+            &here,
+        )
+    }
+
+    /// The deposits whose bodies lie under a column (the readout's).
+    pub fn deposits_under(&self, wx: i64, wz: i64) -> Vec<ore::Kind> {
+        let ground = self.column_ground(wx >> 5, wz >> 5);
+        let (px, pz) = (wx as f64 + 0.5, wz as f64 + 0.5);
+        let mut kinds: Vec<ore::Kind> = self
+            .column_ores(&ground, wx >> 5, wz >> 5)
+            .iter()
+            .filter(|d| d.reach(px, pz) < 1.0)
+            .map(|d| d.kind)
+            .collect();
+        kinds.sort();
+        kinds.dedup();
+        kinds
     }
 
     /// What a cave makes of a block, if one does (ADR-0031 §3–4): water at
@@ -2288,7 +2432,14 @@ impl Generator {
         {
             return b;
         }
-        self.block_in(&col, wx, wy, wz, &strata[k])
+        let base = self.block_in(&col, wx, wy, wz, &strata[k]);
+        let here = self.here(&ground.cells[k], &strata[k], (wx, wy, wz), base);
+        ore::ore_block(
+            self.column_ores(&ground, wx >> 5, wz >> 5),
+            self.ores.params(),
+            &here,
+        )
+        .unwrap_or(base)
     }
 
     /// The block at height `wy` of a classified column at `(x, z)` over
@@ -2410,6 +2561,7 @@ impl Generator {
     /// free (no per-voxel work, O(1) storage).
     pub fn generate_chunk(&self, pos: ChunkPos) -> Chunk {
         let mut chunk = self.generate_uncarved(pos);
+        self.mineralize(pos, &mut chunk);
         self.carve(pos, &mut chunk);
         chunk
     }
@@ -2626,6 +2778,7 @@ impl Generator {
         }
         // Cliffs as full resolution finds them, at this stride.
         let cliffs = cliff_mask(h_stride, |k| samples[k].0);
+        let node_ores: OnceCell<Vec<ore::Deposit>> = OnceCell::new();
         for cz in 0..n {
             for cx in 0..n {
                 let at = (cz * n + cx) as usize;
@@ -2645,6 +2798,19 @@ impl Generator {
                 // Bare rock is its bed's (ADR-0028 §5), as near.
                 let strata = kept[at].get_or_init(|| self.geology().strata(&self.elevation, x, z));
                 tops[at] = self.block_in(&col, x, h, z, strata);
+                // An indicator at the ground is the top, as near (ADR-0032
+                // §6); past a few blocks a stride no longer sees one.
+                if h_stride <= ORE_TOP_STRIDE {
+                    let ores = node_ores.get_or_init(|| {
+                        let span = n * h_stride;
+                        self.ores
+                            .near(self, origin_x, origin_z, origin_x + span, origin_z + span)
+                    });
+                    let here = self.here(&(col.surface, col.water), strata, (x, h, z), tops[at]);
+                    if let Some(b) = ore::ore_block(ores, self.ores.params(), &here) {
+                        tops[at] = b;
+                    }
+                }
                 // A bare-rock cell's walls show the beds it cuts.
                 if geology::rock_class(tops[at]) != geology::RockClass::Other {
                     let dome = (col.surface.dome > 0 && col.face == 0)
@@ -5553,6 +5719,28 @@ mod tests {
                 eat(&chunk.get(pos).0.to_le_bytes());
             }
         }
+        // Ore (M20): a chunk through the centre of a deposit of each type,
+        // at its ground and a layer under.
+        for (kind, x, z) in [
+            (ore::Kind::NativeCopper, 114_019, 9_204),
+            (ore::Kind::BogIron, 43_286, 1_051),
+            (ore::Kind::Potash, 33_721, 1_311),
+            (ore::Kind::Clinker, 34_609, 3_528),
+        ] {
+            let near = g
+                .ores
+                .near_of(&g, kind, x - 2_000, z - 2_000, x + 2_000, z + 2_000);
+            for d in near.iter().take(2) {
+                let (cx, cz) = ((d.x as i64) >> 5, (d.z as i64) >> 5);
+                let cy = g.surface_height(d.x as i64, d.z as i64) >> 5;
+                for cy in [cy, cy - 1] {
+                    let chunk = g.generate_chunk(ChunkPos::new(cx, cy, cz));
+                    for pos in LocalPos::iter() {
+                        eat(&chunk.get(pos).0.to_le_bytes());
+                    }
+                }
+            }
+        }
         // Contact springs (M19 task 3): a few pools, column by column.
         let seeps = g.seeps.sites_in(30_000, 0, 40_000, 4_000);
         for site in seeps.iter().filter(|s| g.seep_level(**s).is_some()).take(4) {
@@ -5634,7 +5822,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (42, 0x30ae_ac94_8fab_0a85);
+        const PINNED: (u32, u64) = (43, 0x3c59_bb3b_ba31_82b8);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

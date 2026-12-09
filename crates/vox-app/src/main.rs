@@ -1077,6 +1077,12 @@ impl App {
             };
             table = format!("{table} | solution cave: {}, {level}", part.name());
         }
+        // The ore under the column (milestone 20).
+        let under = self.session.generator.deposits_under(x, z);
+        if !under.is_empty() {
+            let names: Vec<&str> = under.iter().map(|k| k.name()).collect();
+            table = format!("{table} | ore: {}", names.join(", "));
+        }
         format!(
             "{}{landform} {:.0}C {:.0}mm lat {:.1} | {}, {} ({history}) | {table}",
             c.biome.name(),
@@ -1086,6 +1092,30 @@ impl App {
             units.province.name(),
             names.get(bedrock.rock).name,
         )
+    }
+
+    /// What an assay of the block looked at would say (M20, ADR-0032 §4):
+    /// its mineral, and the deposit it is in and its grade there. The
+    /// seed's deposit: an edited block reads as what is there now, in the
+    /// body that was.
+    fn assay(&self) -> String {
+        let Some(hit) = self.targeted else {
+            return "nothing in reach".to_string();
+        };
+        let p = hit.block_pos;
+        let block = self.session.world.get_block(p);
+        let name = self.session.registry.get(block).name;
+        match self.session.generator.deposit_at(p.x, p.y, p.z) {
+            Some((kind, grade)) => format!(
+                "{name} at ({}, {}, {}): in {}, grade {:.0}%",
+                p.x,
+                p.y,
+                p.z,
+                kind.name(),
+                grade * 100.0
+            ),
+            None => format!("{name} at ({}, {}, {}): no deposit", p.x, p.y, p.z),
+        }
     }
 
     /// One frame of the benchmark: measure, then do what the script says.
@@ -1913,6 +1943,10 @@ impl ApplicationHandler for App {
                                     "LOD skirts {} (rebuilding LOD)",
                                     if self.lod_skirts { "ON" } else { "off" }
                                 );
+                            } else if code == KeyCode::KeyO {
+                                // Debug: assay the block looked at (M20,
+                                // ADR-0032 §4) — a stand-in for phase 2's.
+                                log::info!("ASSAY {}", self.assay());
                             } else if code == KeyCode::KeyP {
                                 // Debug: everything needed to rebuild this
                                 // exact frame headlessly (the speck hunt).

@@ -277,6 +277,29 @@ pub const BLACK_SAND: BlockId = BlockId(75);
 pub const TRAVERTINE: BlockId = BlockId(76);
 pub const SINTER: BlockId = BlockId(77);
 pub const SULPHUR: BlockId = BlockId(78);
+// Milestone 20's ore minerals and the blocks their deposits need
+// (ADR-0032 §1).
+pub const CHALCOPYRITE: BlockId = BlockId(79);
+pub const NATIVE_COPPER: BlockId = BlockId(80);
+pub const MALACHITE: BlockId = BlockId(81);
+pub const CASSITERITE: BlockId = BlockId(82);
+pub const WOLFRAMITE: BlockId = BlockId(83);
+pub const GOLD_QUARTZ: BlockId = BlockId(84);
+pub const GALENA: BlockId = BlockId(85);
+pub const SPHALERITE: BlockId = BlockId(86);
+pub const MAGNETITE: BlockId = BlockId(87);
+pub const LIMONITE: BlockId = BlockId(88);
+pub const CHROMITE: BlockId = BlockId(89);
+pub const BAUXITE: BlockId = BlockId(90);
+pub const GARNIERITE: BlockId = BlockId(91);
+pub const KIMBERLITE: BlockId = BlockId(92);
+pub const MOLYBDENITE: BlockId = BlockId(93);
+pub const SYLVITE: BlockId = BlockId(94);
+pub const QUARTZ_VEIN: BlockId = BlockId(95);
+pub const GOSSAN: BlockId = BlockId(96);
+pub const ARGILLIC_ROCK: BlockId = BlockId(97);
+pub const PROPYLITIC_ROCK: BlockId = BlockId(98);
+pub const CLINKER: BlockId = BlockId(99);
 
 // --- Texture-array layer assignment (one layer per distinct tile). Used by
 // the texture pipeline in task 2; declared here so the registry is the
@@ -362,10 +385,31 @@ pub const L_BLACK_SAND: u32 = 75;
 pub const L_TRAVERTINE: u32 = 76;
 pub const L_SINTER: u32 = 77;
 pub const L_SULPHUR: u32 = 78;
+pub const L_CHALCOPYRITE: u32 = 79;
+pub const L_NATIVE_COPPER: u32 = 80;
+pub const L_MALACHITE: u32 = 81;
+pub const L_CASSITERITE: u32 = 82;
+pub const L_WOLFRAMITE: u32 = 83;
+pub const L_GOLD_QUARTZ: u32 = 84;
+pub const L_GALENA: u32 = 85;
+pub const L_SPHALERITE: u32 = 86;
+pub const L_MAGNETITE: u32 = 87;
+pub const L_LIMONITE: u32 = 88;
+pub const L_CHROMITE: u32 = 89;
+pub const L_BAUXITE: u32 = 90;
+pub const L_GARNIERITE: u32 = 91;
+pub const L_KIMBERLITE: u32 = 92;
+pub const L_MOLYBDENITE: u32 = 93;
+pub const L_SYLVITE: u32 = 94;
+pub const L_QUARTZ_VEIN: u32 = 95;
+pub const L_GOSSAN: u32 = 96;
+pub const L_ARGILLIC_ROCK: u32 = 97;
+pub const L_PROPYLITIC_ROCK: u32 = 98;
+pub const L_CLINKER: u32 = 99;
 /// Number of texture-array layers the default registry references. The
 /// renderer builds exactly this many, so a new layer is one change here and
 /// one tile in `vox-render`'s `tile_pixels`.
-pub const DEFAULT_LAYER_COUNT: u32 = 79;
+pub const DEFAULT_LAYER_COUNT: u32 = 100;
 
 /// Block-light level emitted by the lamp block.
 pub const LAMP_EMISSION: u8 = 14;
@@ -528,6 +572,74 @@ const M17_ROCKS: [(&str, &str, u32, [f32; 3]); 21] = [
     ("sulphur", "sulphur", L_SULPHUR, [0.90, 0.82, 0.25]),
 ];
 
+/// The ore minerals of milestone 20 and the blocks their deposits need
+/// (ADR-0032 §1), in id order from 79: key, name, layer and colour.
+/// Opaque, solid cubes. A deposit's grade is how densely they sit in
+/// their host.
+const M20_ORES: [(&str, &str, u32, [f32; 3]); 21] = [
+    (
+        "chalcopyrite",
+        "chalcopyrite",
+        L_CHALCOPYRITE,
+        [0.71, 0.60, 0.27],
+    ),
+    (
+        "native_copper",
+        "native copper",
+        L_NATIVE_COPPER,
+        [0.72, 0.45, 0.20],
+    ),
+    ("malachite", "malachite", L_MALACHITE, [0.20, 0.55, 0.38]),
+    (
+        "cassiterite",
+        "cassiterite",
+        L_CASSITERITE,
+        [0.27, 0.20, 0.16],
+    ),
+    ("wolframite", "wolframite", L_WOLFRAMITE, [0.20, 0.19, 0.18]),
+    (
+        "gold_quartz",
+        "gold-bearing quartz",
+        L_GOLD_QUARTZ,
+        [0.90, 0.86, 0.70],
+    ),
+    ("galena", "galena", L_GALENA, [0.47, 0.49, 0.53]),
+    ("sphalerite", "sphalerite", L_SPHALERITE, [0.45, 0.32, 0.18]),
+    ("magnetite", "magnetite", L_MAGNETITE, [0.15, 0.15, 0.17]),
+    ("limonite", "limonite", L_LIMONITE, [0.66, 0.40, 0.16]),
+    ("chromite", "chromite", L_CHROMITE, [0.12, 0.12, 0.13]),
+    ("bauxite", "bauxite", L_BAUXITE, [0.70, 0.38, 0.24]),
+    ("garnierite", "garnierite", L_GARNIERITE, [0.42, 0.62, 0.42]),
+    ("kimberlite", "kimberlite", L_KIMBERLITE, [0.30, 0.36, 0.32]),
+    (
+        "molybdenite",
+        "molybdenite",
+        L_MOLYBDENITE,
+        [0.52, 0.54, 0.58],
+    ),
+    ("sylvite", "sylvite", L_SYLVITE, [0.86, 0.62, 0.58]),
+    (
+        "quartz_vein",
+        "vein quartz",
+        L_QUARTZ_VEIN,
+        [0.94, 0.93, 0.90],
+    ),
+    ("gossan", "gossan", L_GOSSAN, [0.58, 0.25, 0.12]),
+    (
+        "argillic_rock",
+        "argillic altered rock",
+        L_ARGILLIC_ROCK,
+        [0.84, 0.80, 0.70],
+    ),
+    (
+        "propylitic_rock",
+        "propylitic altered rock",
+        L_PROPYLITIC_ROCK,
+        [0.45, 0.53, 0.42],
+    ),
+    ("clinker", "clinker", L_CLINKER, [0.62, 0.30, 0.20]),
+];
+
 /// Keys that blocks used to have: `(old, current)`. A world saved under the
 /// old key loads as the current block (ADR-0024). A block is never removed
 /// from the game without an entry here naming what replaces it.
@@ -544,7 +656,7 @@ impl BlockRegistry {
     /// `BlockId` numeric values, so lookup is O(1) indexing.
     pub fn default_set() -> Self {
         // Order MUST match the BlockId values (0..=25); M16_ROCKS and
-        // M17_ROCKS follow.
+        // M17_ROCKS and M20_ORES follow.
         let types = vec![
             BlockType::air(),                                         // 0 AIR
             BlockType::uniform("stone", L_STONE, [0.55, 0.55, 0.58]), // 1
@@ -586,7 +698,7 @@ impl BlockRegistry {
         for (t, key) in types.iter_mut().zip(M14_BLOCK_KEYS) {
             t.key = key;
         }
-        for (key, name, layer, color) in M16_ROCKS.into_iter().chain(M17_ROCKS) {
+        for (key, name, layer, color) in M16_ROCKS.into_iter().chain(M17_ROCKS).chain(M20_ORES) {
             types.push(BlockType {
                 key,
                 ..BlockType::uniform(name, layer, color)
@@ -795,11 +907,16 @@ mod tests {
         assert_eq!(reg.get(SALT).name, "salt");
         assert_eq!(reg.get(RIVER_GRAVEL).name, "river gravel");
         assert_eq!(reg.get(PEAT).name, "peat");
-        assert_eq!(reg.len(), 26 + M16_ROCKS.len() + M17_ROCKS.len());
+        assert_eq!(
+            reg.len(),
+            26 + M16_ROCKS.len() + M17_ROCKS.len() + M20_ORES.len()
+        );
         // Every natural surface is an opaque solid cube (ADR-0011's three
         // properties) but ice, which is solid and translucent (ADR-0027):
         // walked on, unlike water, and passing light dimmed.
-        for id in (9..=25).chain(26..(26 + M16_ROCKS.len() + M17_ROCKS.len()) as u16) {
+        for id in
+            (9..=25).chain(26..(26 + M16_ROCKS.len() + M17_ROCKS.len() + M20_ORES.len()) as u16)
+        {
             let b = BlockId(id);
             assert!(reg.is_solid(b) && reg.renders(b), "{id}");
             assert_eq!(reg.is_opaque(b), b != ICE, "{id}");
@@ -903,7 +1020,10 @@ mod tests {
         assert!(!placeable.contains(&AIR));
         assert!(placeable.contains(&STONE));
         // stone..lamp, snow..mud (M13), silt..peat (M14), the rocks (M16)
-        assert_eq!(placeable.len(), 24 + M16_ROCKS.len() + M17_ROCKS.len());
+        assert_eq!(
+            placeable.len(),
+            24 + M16_ROCKS.len() + M17_ROCKS.len() + M20_ORES.len()
+        );
     }
 
     #[test]

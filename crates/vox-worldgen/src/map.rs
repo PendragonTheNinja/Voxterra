@@ -2125,6 +2125,101 @@ mod geology_map {
         println!("wrote {}", path.display());
     }
 
+    /// Tool: the ore deposits in plan (M20 criterion 2; `cargo test -p
+    /// vox-worldgen --release ore_map -- --ignored --nocapture`, `WIN=x,z,size`
+    /// for the window): each deposit's body over the hillshade, in its
+    /// mineral's colour, with how many of each type.
+    #[test]
+    #[ignore]
+    fn ore_map() {
+        use crate::ore::Kind;
+        use rayon::prelude::*;
+        let (g, _, dir) = map_world();
+        let reg = BlockRegistry::default_set();
+        let px: usize = std::env::var("WIN_PX")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1000);
+        let (cx, cz, size) = match std::env::var("WIN") {
+            Ok(s) => {
+                let v: Vec<i64> = s.split(',').map(|v| v.trim().parse().unwrap()).collect();
+                (v[0], v[1], v[2])
+            }
+            Err(_) => (40_000, 4_000, 16_000),
+        };
+        let (x0, z0) = (cx - size / 2, cz - size / 2);
+        let per = size as f64 / px as f64;
+        let started = std::time::Instant::now();
+        let deposits = g.ores.near(&g, x0, z0, x0 + size, z0 + size);
+        let heights: Vec<i64> = (0..px * px)
+            .into_par_iter()
+            .map(|k| {
+                let x = x0 + ((k % px) as f64 * per) as i64;
+                let z = z0 + ((k / px) as f64 * per) as i64;
+                g.surface_height(x, z)
+            })
+            .collect();
+        let mut img = vec![0u8; px * px * 3];
+        for k in 0..px * px {
+            let (i, j) = (k % px, k / px);
+            let h = heights[k];
+            let left = heights[j * px + i.saturating_sub(1)];
+            let up = heights[j.saturating_sub(1) * px + i];
+            let shade =
+                (150.0 + 12.0 * ((h - left) + (h - up)) as f64 / per).clamp(60.0, 230.0) as u8;
+            img[k * 3..k * 3 + 3].copy_from_slice(&if h <= SEA_LEVEL_BLOCKS {
+                [40, 60, 100]
+            } else {
+                [shade; 3]
+            });
+        }
+        // Largest first, so small bodies show over the big ones.
+        let mut order: Vec<&crate::ore::Deposit> = deposits.iter().collect();
+        order.sort_by(|a, b| b.r.total_cmp(&a.r));
+        for d in &order {
+            let c = rock_rgb(&reg, crate::ore::mineral(d.kind));
+            // At least a few pixels, so a bog's iron shows at 16 km.
+            let r = d.r.max(per * 3.0);
+            let (i0, i1) = (
+                (((d.x - r) - x0 as f64) / per).floor().max(0.0) as usize,
+                ((((d.x + r) - x0 as f64) / per).ceil() as usize).min(px),
+            );
+            let (j0, j1) = (
+                (((d.z - r) - z0 as f64) / per).floor().max(0.0) as usize,
+                ((((d.z + r) - z0 as f64) / per).ceil() as usize).min(px),
+            );
+            for j in j0..j1 {
+                for i in i0..i1 {
+                    let (x, z) = (
+                        x0 as f64 + (i as f64 + 0.5) * per,
+                        z0 as f64 + (j as f64 + 0.5) * per,
+                    );
+                    let inside = if d.r >= per * 3.0 {
+                        d.reach(x, z) < 1.0
+                    } else {
+                        (x - d.x).powi(2) + (z - d.z).powi(2) <= r * r
+                    };
+                    if inside {
+                        img[(j * px + i) * 3..(j * px + i) * 3 + 3].copy_from_slice(&c);
+                    }
+                }
+            }
+        }
+        for k in Kind::ALL {
+            let n = deposits.iter().filter(|d| d.kind == k).count();
+            let c = rock_rgb(&reg, crate::ore::mineral(k));
+            println!("  {:<36} {n:>5}  {c:?}", k.name());
+        }
+        println!(
+            "{} deposits in {:.1} s",
+            deposits.len(),
+            started.elapsed().as_secs_f64()
+        );
+        let path = dir.join(format!("ore-{:x}-{cx}-{cz}-{size}.png", g.seed()));
+        write_png(&path, px as u32, px as u32, &img).unwrap();
+        println!("wrote {}", path.display());
+    }
+
     /// Tool: a place to walk for every landform the readout names (`cargo
     /// test -p vox-worldgen --release walk_sites -- --ignored --nocapture`):
     /// a 1 024² grid over the world, the first few sites of each name, at
@@ -2320,8 +2415,12 @@ mod geology_map {
         let mut caves = g.caves.shapes_near(&g, bx0, bz0, bx1, bz1);
         caves.extend(g.caves.tubes_near(&g, bx0, bz0, bx1, bz1));
         caves.extend(g.caves.shelters_near(&g, bx0, bz0, bx1, bz1));
+        // Ore (M20): each deposit's body in its host, in its mineral's colour.
+        let ores = g.ores.near(&g, bx0, bz0, bx1, bz1);
         for (i, &(x, z)) in samples.iter().enumerate() {
             let units = g.units(x, z);
+            let strata = g.geology().strata(g.elevation(), x, z);
+            let body = g.ground(x, z).1.body;
             let prov = super::geology_map::province_rgb(units.province);
             let table = g.water_table(x, z);
             let (px_, pz_) = (x as f64 + 0.5, z as f64 + 0.5);
@@ -2352,6 +2451,22 @@ mod geology_map {
                     }
                 } else if wy == table && wy < ground[i] {
                     [0, 210, 255]
+                } else if let Some((kind, _)) = crate::ore::deposit_of(
+                    &ores,
+                    g.ores.params(),
+                    &crate::ore::Here {
+                        x,
+                        y: wy,
+                        z,
+                        base: units.at(wy).rock,
+                        strata: &strata,
+                        ground: ground[i],
+                        body,
+                    },
+                ) {
+                    let mineral = crate::ore::mineral(kind);
+                    legend.insert(reg.get(mineral).name, rock_rgb(&reg, mineral));
+                    rock_rgb(&reg, mineral)
                 } else {
                     let rock = units.at(wy).rock;
                     legend.insert(reg.get(rock).name, rock_rgb(&reg, rock));

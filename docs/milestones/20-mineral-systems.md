@@ -189,3 +189,60 @@ After M19 the world has rock, landscape, water and caves, and no ore:
   (`docs/geology.md` §13); the test over many seeds says whether the
   default is generous enough, and a seed that fails is a finding, not a
   reason to place ore without its setting.
+
+## Task 1 as built (2026-12-09, `GENERATOR_VERSION` 43)
+
+- **Ore storage** (ADR-0032 §1): 21 blocks appended to the registry
+  with permanent keys, ids 79–99 (`M20_ORES`): the twenty of the ADR and
+  **clinker**, the brick-red rock baked over a burnt coal seam. Each has
+  an interim colour and tile; none is placed by anything but a deposit.
+- **The framework** (`ore.rs`): a deposit type is a `Kind` with a
+  `Lattice` in `ore::Params` (cell, share kept — its abundance — radius
+  and grade); a site's setting is judged once, at its column; its body
+  is a disc with a three-lobed ragged edge, the grade falling to nothing
+  at the edge; the column's beds choose which blocks of the disc are the
+  host. A block is ore where it is in the host and a hash of it and its
+  deposit falls under the grade. The hash and the deposit's id are taken
+  in the deposit's own frame, so every lap of the world lays the same ore
+  (the first version used unwrapped coordinates and the next-lap check
+  caught it).
+- **In the chunk**: a chunk column asks the lattices once and keeps the
+  deposits that reach it with its ground (`ColumnGround::ores`); a
+  chunk lays them after its rock and before its caves, which cut ore as
+  they cut rock. A chunk below every body's depth or above the ground
+  skips it. `block_at` does the same.
+- **The first deposits**, needing no new process:
+  - **Native copper** in old basalt flows (flood-basalt and rift
+    provinces): flows 8–16 thick counted up from the pile's base, the top
+    2 blocks of each vesicular and carrying the copper, ~6% at a body's
+    centre, bodies 120–260 in radius; where a flow top meets the air it
+    is stained green with **malachite** (35% at the centre).
+  - **Bog iron**: limonite in a wetland's peat and mud, the top 4 blocks
+    of the ground, ~45% at the centre, bodies 25–60 in radius, on any
+    ground but limestone.
+  - **Potash**: sylvite in the top 3 blocks of a rock-salt bed, ~60%,
+    bodies 200–500 in radius, where salt lies within 400 of the ground.
+  - **Clinker**: where a coal seam's top comes within 10 blocks of the
+    ground, the beds up to 5 blocks over it baked through, bodies 40–90 in
+    radius.
+- **The existing beds** (M16) were already in their settings:
+  `rocks_are_in_their_settings` holds coal to swamp beds, salt and
+  gypsum to evaporite beds, banded iron to ages 1–2 (criterion 3's coal
+  and banded iron). Their tells: clinker for coal (above); banded iron's
+  striped ridges, flint's nodules in chalk and the salt flats were built
+  by M16 and M14. Banded iron's enrichment near the surface is old
+  crust's, task 3.
+- **Instruments**: the readout names the deposits under the camera
+  (`ore: …`); the **O** key logs an `ASSAY` line for the block looked
+  at — its mineral, its deposit and the grade there
+  (`Generator::deposit_at`); `ore_map` draws deposits in plan in their
+  mineral's colour; `cross_section` draws each body in its host;
+  `ore_survey` counts every type over three worlds.
+- **The LOD** (ADR-0032 §6): where malachite or limonite is the top
+  block, the LOD's top is it, up to stride 4 (`ORE_TOP_STRIDE`); beyond
+  that a body is a few cells and the lattice is not asked.
+- Tests: `ore_lies_in_its_host_however_a_chunk_is_reached` (every ore
+  block of a deposit of each type in its host, the chunk the same alone,
+  after its neighbours and on the next lap; `block_at` and the assay
+  agree), `indicators_at_the_ground_are_the_lods_top`. The fingerprint
+  hashes two chunks at a deposit of each type.

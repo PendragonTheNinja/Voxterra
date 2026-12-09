@@ -573,3 +573,6 @@ On Earth that roof falls in.
   still a few pixels where the LOD draws it; the LOD keeps the ground
   over it (ADR-0031 §7), as for every entrance.
 
+- **The full suite passes on version 42**: clippy clean, vox-core 311,
+  vox-mesh 76, vox-worldgen 188, vox-render 21 and vox-app 21 (release,
+  2026-12-09).
