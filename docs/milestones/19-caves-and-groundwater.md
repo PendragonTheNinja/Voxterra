@@ -130,7 +130,8 @@ After M18 the world is solid below its surface:
 
 0. **This spec and ADR-0031.**
 1. **The water table and aquifers**: each rock's permeability; the water
-   table field from the network; its readout and map. No terrain change.
+   table field from the network; its readout and map. No terrain change. **Built
+   2026-12-09.**
 2. **Solution caves**: the node lattice, levels, passages, shafts and
    chambers; flooded below the water table; entrances at dolines; carved
    in the chunks. One generator version.
@@ -183,3 +184,27 @@ After M18 the world is solid below its surface:
   are; with limestone a fifth of sedimentary rock, most regions should
   have caving country within a walk (`docs/geology.md` §11). The cave map
   over every world shows whether that holds.
+
+## Task 1 as built (2026-12-09, no terrain change)
+
+- **Permeability** (`groundwater::permeable`): aquifers are sandstone,
+  conglomerate, the carbonates and chalk, travertine, basalt and the
+  loose volcanic rocks, and sand, gravel and till; every other rock holds
+  water up.
+- **Base levels**: each network cell's, found at first use by following
+  receivers to the first river of 1 m³/s, lake or sea (its water level),
+  or the cell where the flow ends (a closed basin's floor).
+- **The table** is the base level plus a rise of 0.15 (aquifer) or 0.55
+  (aquitard) of the height from it to the network's ground, blended
+  between cell centres, the rise set by the rock at each cell centre's
+  ground (asked once per cell, on demand: no cost at world creation);
+  held a block under the column's ground, and at the water's own level
+  where water stands. `Generator::water_table`.
+- `the_water_table_follows_the_ground` (criterion 3, two worlds):
+  the table is the water's level wherever water stands and under the
+  ground elsewhere; 12 blocks down under the lowest quarter of dry land
+  and 163–176 under the highest; up 0.19 of the way to the ground under
+  aquifers against 0.45 under aquitards.
+- Instruments: the readout's "water table N down"; `water_table_map`
+  (gallery `task1-*`). Default world, dry land: depth quartiles 21 / 39 /
+  68, 95th percentile 239.

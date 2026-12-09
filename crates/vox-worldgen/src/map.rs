@@ -1892,6 +1892,88 @@ mod geology_map {
         }
     }
 
+    /// Tool: the water table (M19 task 1, `cargo test -p vox-worldgen
+    /// --release water_table_map -- --ignored --nocapture`; `WIN=x,z,size`
+    /// and `WIN_PX` as `karst_map`'s). Its depth below the ground, pale
+    /// where it is near the surface and dark where it is deep, warm over
+    /// aquifers and cool over aquitards; standing water blue, the sea
+    /// darker; contour lines every 25 blocks of the table's own height.
+    #[test]
+    #[ignore]
+    fn water_table_map() {
+        use rayon::prelude::*;
+        let (g, _, dir) = map_world();
+        let _ = (g.climate(), g.process_map(), g.drainage(), g.groundwater());
+        let px: usize = std::env::var("WIN_PX")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1000);
+        let (cx, cz, size) = match std::env::var("WIN") {
+            Ok(s) => {
+                let v: Vec<i64> = s.split(',').map(|v| v.trim().parse().unwrap()).collect();
+                (v[0], v[1], v[2])
+            }
+            Err(_) => {
+                let w = g.shape().size_x();
+                (w / 2, g.shape().size_z() / 2, w)
+            }
+        };
+        let per = size as f64 / px as f64;
+        let cells: Vec<(i64, i64, bool, bool)> = (0..px * px)
+            .into_par_iter()
+            .map(|k| {
+                let x = cx - size / 2 + ((k % px) as f64 * per) as i64;
+                let z = cz - size / 2 + ((k / px) as f64 * per) as i64;
+                let (s, water) = g.ground(x, z);
+                let t = g.water_table(x, z);
+                let open = crate::groundwater::permeable(g.units(x, z).at(s.height).rock);
+                (s.height, t, open, crate::wet_top(&water) != i64::MIN)
+            })
+            .collect();
+        let mut img = vec![0u8; px * px * 3];
+        let mut depths: Vec<i64> = Vec::new();
+        for k in 0..px * px {
+            let (h, t, open, wet) = cells[k];
+            let (i, j) = (k % px, k / px);
+            let rgb = if h <= SEA_LEVEL_BLOCKS && !wet {
+                [30, 50, 90]
+            } else if wet {
+                [60, 110, 200]
+            } else {
+                depths.push(h - t);
+                let d = ((h - t) as f32 / 200.0).clamp(0.0, 1.0).sqrt();
+                let (hi, lo) = if open {
+                    ([250.0, 225.0, 170.0], [120.0, 60.0, 20.0])
+                } else {
+                    ([200.0, 225.0, 235.0], [30.0, 60.0, 90.0])
+                };
+                let c = |a: usize| (hi[a] + (lo[a] - hi[a]) * d) as u8;
+                let mut c = [c(0), c(1), c(2)];
+                // A contour where the table crosses a multiple of 25.
+                let left = cells[j * px + i.saturating_sub(1)].1.div_euclid(25);
+                let up = cells[j.saturating_sub(1) * px + i].1.div_euclid(25);
+                if left != t.div_euclid(25) || up != t.div_euclid(25) {
+                    c = c.map(|v| v / 2);
+                }
+                c
+            };
+            img[k * 3..k * 3 + 3].copy_from_slice(&rgb);
+        }
+        depths.sort_unstable();
+        let q = |f: f64| depths[((depths.len() - 1) as f64 * f) as usize];
+        println!(
+            "dry land {} pixels; table depth quartiles {} / {} / {}, 95th {}",
+            depths.len(),
+            q(0.25),
+            q(0.5),
+            q(0.75),
+            q(0.95)
+        );
+        let path = dir.join(format!("water-table-{:x}-{cx}-{cz}-{size}.png", g.seed()));
+        write_png(&path, px as u32, px as u32, &img).unwrap();
+        println!("wrote {}", path.display());
+    }
+
     #[test]
     #[ignore]
     fn geology_map() {

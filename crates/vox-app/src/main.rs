@@ -1022,7 +1022,8 @@ impl App {
     /// and latitude — `docs/biomes.md`'s terms, for play-testing climate.
     /// The seed's column, not edits: a dug pit reads as the ground it was.
     /// With the geological province and the bedrock under the soil there,
-    /// and its age (milestone 16, criterion 2).
+    /// and its age (milestone 16, criterion 2); and the water table's depth
+    /// (milestone 19).
     fn place_readout(&self) -> String {
         let (x, z) = (
             self.camera.position.x.floor() as i64,
@@ -1051,8 +1052,15 @@ impl App {
                 names.get(bedrock.protolith).name
             )
         };
+        // The water table (milestone 19): how far down a well strikes water.
+        let table = c.surface.height - self.session.generator.water_table(x, z);
+        let table = if table <= 0 {
+            "water table at the surface".to_string()
+        } else {
+            format!("water table {table} down")
+        };
         format!(
-            "{}{landform} {:.0}C {:.0}mm lat {:.1} | {}, {} ({history})",
+            "{}{landform} {:.0}C {:.0}mm lat {:.1} | {}, {} ({history}) | {table}",
             c.biome.name(),
             c.temperature,
             c.precipitation,

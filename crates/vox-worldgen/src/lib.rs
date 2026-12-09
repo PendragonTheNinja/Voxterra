@@ -23,6 +23,7 @@ pub mod climate;
 pub mod drainage;
 pub mod elevation;
 pub mod geology;
+pub mod groundwater;
 pub mod landform;
 #[cfg(test)]
 mod map;
@@ -81,6 +82,9 @@ pub struct Generator {
     /// Provinces and strata (milestone 16, ADR-0028), built on first use.
     geology: Arc<OnceLock<geology::Geology>>,
     drainage: Arc<OnceLock<DrainageMap>>,
+    /// The water table's network-scale fields (milestone 19, ADR-0031 §2),
+    /// built from the network on first use.
+    water_table: Arc<OnceLock<groundwater::WaterTable>>,
     dunes: Dunes,
     mesas: Mesas,
     deposits: landform::Deposits,
@@ -655,6 +659,7 @@ impl Generator {
             process_map: Arc::new(OnceLock::new()),
             geology: Arc::new(OnceLock::new()),
             drainage: Arc::new(OnceLock::new()),
+            water_table: Arc::new(OnceLock::new()),
             dunes: Dunes::new(shape),
             mesas: Mesas::new(shape),
             deposits: landform::Deposits::new(seed, shape),
@@ -789,6 +794,29 @@ impl Generator {
     /// [`Self::climate`], so the cost is paid there.
     pub fn drainage(&self) -> &DrainageMap {
         self.drainage.get_or_init(|| self.build_drainage())
+    }
+
+    /// The water table's network-scale fields (ADR-0031 §2).
+    pub fn groundwater(&self) -> &groundwater::WaterTable {
+        self.water_table.get_or_init(|| {
+            groundwater::WaterTable::build(self.drainage(), groundwater::Params::default())
+        })
+    }
+
+    /// The water table at a column, blocks (milestone 19, ADR-0031 §2):
+    /// the water's own level where water stands, else the table from the
+    /// network, held at least a block below the ground.
+    pub fn water_table(&self, wx: i64, wz: i64) -> i64 {
+        let (s, water) = self.ground(wx, wz);
+        let wet = wet_top(&water);
+        if wet != i64::MIN {
+            return wet;
+        }
+        let geology = self.geology();
+        let table = self.groundwater().level(wx, wz, |x, z, h| {
+            geology.units(&self.elevation, x, z).at(h).rock
+        });
+        (table.round() as i64).min(s.height - 1)
     }
 
     /// [`Self::drainage`], read from the world folder's cache when it holds
@@ -2481,6 +2509,91 @@ mod tests {
         let b = worldgen.generate_chunk(pos);
         for p in LocalPos::iter() {
             assert_eq!(a.get(p), b.get(p), "nondeterministic at {p:?}");
+        }
+    }
+
+    /// The water table obeys the checklist (M19 criterion 3): where water
+    /// stands it is the water's level; elsewhere it is below the ground;
+    /// it lies deeper under high ground than low, and nearer its base
+    /// level under aquifers than under aquitards.
+    #[test]
+    fn the_water_table_follows_the_ground() {
+        for seed in [0x7e22ac0de_u64, 0x51DE_0001] {
+            let g = Generator::new(seed, WorldShape::DEFAULT);
+            let d = g.drainage();
+            let step = g.shape().size_x() / 160;
+            let samples: Vec<(i64, i64, i64, i64, bool)> = (0..160 * 160i64)
+                .into_par_iter()
+                .filter_map(|k| {
+                    let (x, z) = ((k % 160) * step + 11, (k / 160) * step + 5);
+                    let (s, water) = g.ground(x, z);
+                    let t = g.water_table(x, z);
+                    let wet = wet_top(&water);
+                    if wet != i64::MIN {
+                        assert_eq!(t, wet, "({x}, {z}): the table is the water's level");
+                        return None;
+                    }
+                    assert!(
+                        t < s.height,
+                        "({x}, {z}): table {t} over ground {}",
+                        s.height
+                    );
+                    if s.height <= SEA_LEVEL_BLOCKS {
+                        return None;
+                    }
+                    let (i, j) = d.cell_of(x, z);
+                    let base = g.groundwater().base(i, j);
+                    let rock = g.units(x, z).at(s.height).rock;
+                    Some((
+                        s.height,
+                        t,
+                        base,
+                        s.height - t,
+                        groundwater::permeable(rock),
+                    ))
+                })
+                .collect();
+            // Deeper under high ground: the depth of the table where the
+            // ground stands highest over its base level, against the lowest.
+            let mut by_rise: Vec<(i64, i64)> = samples
+                .iter()
+                .map(|&(h, _, b, depth, _)| (h - b, depth))
+                .collect();
+            by_rise.sort_unstable();
+            let q = by_rise.len() / 4;
+            let mean =
+                |v: &[(i64, i64)]| v.iter().map(|p| p.1 as f64).sum::<f64>() / v.len() as f64;
+            let (low, high) = (mean(&by_rise[..q]), mean(&by_rise[by_rise.len() - q..]));
+            // Nearer its base under aquifers: how far up from the base level
+            // toward the ground the table stands.
+            let share = |open: bool| {
+                let v: Vec<f64> = samples
+                    .iter()
+                    .filter(|s| s.4 == open && s.0 - s.2 > 20)
+                    .map(|&(h, t, b, _, _)| (t - b) as f64 / (h - b) as f64)
+                    .collect();
+                (v.iter().sum::<f64>() / v.len().max(1) as f64, v.len())
+            };
+            let (open, tight) = (share(true), share(false));
+            eprintln!(
+                "{seed:#x}: {} dry land columns; table {low:.0} down under the lowest quarter, {high:.0} under the highest; up {:.2} of the way under aquifers ({}), {:.2} under aquitards ({})",
+                samples.len(),
+                open.0,
+                open.1,
+                tight.0,
+                tight.1
+            );
+            assert!(
+                high > 3.0 * low.max(1.0),
+                "{seed:#x}: {low:.0} against {high:.0}"
+            );
+            assert!(open.1 > 100 && tight.1 > 100);
+            assert!(
+                open.0 + 0.15 < tight.0,
+                "{seed:#x}: {:.2} against {:.2}",
+                open.0,
+                tight.0
+            );
         }
     }
 
