@@ -210,3 +210,16 @@ only in the soft bed. About 2.4 a square kilometre in the windows
 tested. Sea caves are not built: the coasts are graded to the sea, with
 no cliff to cut, so they wait for cliffed coasts.
 
+
+## As built: task 6 (2026-12-09, version 41), amending §3
+
+The tunables are `caves::Params` (each kind's abundance) beside
+`groundwater::Params`. §3's shafts "from the highest node up to a doline"
+are amended: a doline's shaft goes down to the highest of its cell's
+levels at least 4 blocks under the doline's floor, since the ground at a
+doline is lower than at the node's own column and the highest node often
+stood above it (version 40's shafts were mostly upside down and carved
+nothing). No cave carves a hot spring's crust. §7 holds as written: at
+stride 1 the LOD's heights are the ground's over every kind of entrance,
+and full resolution differs from them at 1.2% of the columns there, all
+entrances. The session's lighting test has a real cave in it.

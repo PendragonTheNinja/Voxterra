@@ -144,7 +144,7 @@ After M18 the world is solid below its surface:
 5. **Sea caves and rock shelters.** One generator version. **Rock
    shelters built 2026-12-09 (version 40); sea caves deferred** (below).
 6. **Every world, the LOD, the lighting in caves, the gallery, the
-   retrospective draft.**
+   retrospective draft.** **Built 2026-12-09 (version 41).**
 
 ## Non-goals
 
@@ -248,7 +248,8 @@ After M18 the world is solid below its surface:
   (unit); `caves_only_in_soluble_rock_and_water_only_below_the_table`
   (a window of the default world's karst: 94 000 air and 18 000 water
   blocks carved, every one in soluble rock, water only at or under the
-  table; 45 shafts, each open to the sky); `caves_are_the_same_however_a_chunk_is_reached`
+  table; 45 shafts, each open to the sky — wrong: see *Task 6*, most
+  were upside down and carved nothing); `caves_are_the_same_however_a_chunk_is_reached`
   (criterion 9: a chunk alone and with its neighbours, and `block_at`,
   agree). The fingerprint hashes twelve chunks through caves.
 - Instruments: `cave_map` (plan, coloured by level, water blue);
@@ -384,3 +385,153 @@ After M18 the world is solid below its surface:
 - Owner, 2026-12-09, on chunk generation's cost (~29% over M17 after
   M18): acceptable for now; further optimisation later.
 
+## Task 6 as built (2026-12-09, `GENERATOR_VERSION` 41)
+
+- **`caves::Params`**: each kind's abundance (the share of cells with a
+  node, the least cover, the shares of shafts and karst springs, tubes a
+  shield and their skylights, shelters and their least riser), as
+  `geology::Params` and `groundwater::Params` are. No terrain change.
+- **Shafts were mostly upside down.** A shaft joined a cell's highest
+  node to a doline nearby, but the ground at a doline is lower than at
+  the node's own column, so the highest node often stood level with the
+  doline's floor or above it: a shaft from y 20 "down" to y 10, carving
+  nothing. Task 2's test looped from the shaft's floor up to the ground
+  and so checked nothing for those, and its "45 shafts, each open" was
+  45 shapes, not 45 shafts. Now a doline's shaft goes down to the
+  highest of the cell's levels at least 4 blocks under its floor, and
+  the test asserts that it does: 6 real shafts in task 2's 16 km²
+  window, 7–11 blocks deep on that low pavement. The rest of the cells
+  have no doline within reach (about nine in ten) or no level under it.
+  The fingerprint now hashes three shafts.
+- **No cave carves a hot spring's crust** (found by the full suite on
+  version 40; *Task 5*).
+- **The LOD** (criterion 7): `caves_in_the_lod_as_near` — at stride 1,
+  over nodes holding doline shafts, rock shelters and tube skylights,
+  the LOD's heights are the ground's at every column; full resolution
+  differs only where a shaft, a spring's mouth, a shelter or a skylight
+  opens at the ground (111 of 9 216 columns, 1.2%), never over a cave
+  that is merely under it.
+- **Lighting in caves** (criterion 8):
+  `caves_are_dark_unless_open_whatever_arrives_first` (vox-app session):
+  a real passage of the test world 256+ blocks under a mountain, with no
+  opening within 24 blocks and the ground's chunks not resident, is dark
+  at every air block near it in all four arrival orders, and the settled
+  light is a fixed point; a rock shelter two blocks in from its face has
+  skylight 12. With both sealed-cave rules broken (unknown columns open,
+  no stack relight) it fails, as the dug-shaft test does.
+- **Cost** (release, container, `generation_cost` and `creation_cost`,
+  version 36 — M18's end — against 41 before the shaft fix, alternately,
+  twice, best of five):
+  - the surface chunks of a column: 2.51 → 2.68 ms, **+7%**;
+  - a karst column, caves off → on: 4.48 → 4.79 ms, +7% where caves are
+    (task 2's +22% was a single noisy run);
+  - the LOD's ground at stride 2 / 16 / 128: +0% / +2% / +3%;
+  - world creation, three seeds: 15.4 → 16.3 s mean, **+6%**.
+  Within the ~15% and ~10% budgets. The shaft fix builds a few more
+  capsules in a few karst cells and is not re-measured.
+
+
+## The retrospective (draft, 2026-12-09)
+
+**Not closed.** Every task is built and the automated criteria hold for
+what was built; sea caves wait for cliffed coasts (the owner's word,
+2026-12-09) and flood-basalt tubes are left out (likewise). The bench
+that counts and the owner's walk (criterion 10) are his. This section
+becomes the retrospective when he has walked version 41 or later.
+
+### Criteria
+
+1. **ADR first:** ADR-0031, written before task 1, with an *As built*
+   for each task; the tunables are `groundwater::Params` and
+   `caves::Params` (task 6). **Met, pending acceptance.**
+2. **Instruments:** `cave_map` (every kind, by level), `water_table_map`
+   (its own map rather than a layer of the bedrock map), caves and the
+   water table in `cross_section`; the readout names solution caves with
+   their part and level, lava tubes, rock shelters and contact springs,
+   and the water table's depth. **Met** (no sea caves to name).
+3. **The water table obeys the checklist:**
+   `the_water_table_follows_the_ground`, two worlds: at the water's
+   level wherever water stands, under the ground elsewhere, 12 blocks
+   down under the lowest quarter of dry land and 163–176 under the
+   highest, 0.19 of the way to the ground under aquifers against 0.45
+   under aquitards. **Met** (two seeds, where the criterion says many).
+4. **Caves need a reason:** `only_soluble_rock_takes_caves`,
+   `caves_only_in_soluble_rock_and_water_only_below_the_table`,
+   `lava_tubes_only_in_basalt_under_shields`,
+   `rock_shelters_lie_under_caprock`. A shelter's caprock is relative
+   (a bed at least twice as erodible under it), as ADR-0030's is, not an
+   absolute "resistant bed". No chamber breakdown into the bed above is
+   built. **Met for what is built.**
+5. **Caves are systems:** passages lie on the levels by construction
+   (the present table and three former ones); level 0's nodes drain by
+   spring passages to their base level; water only at or under the
+   table, never over air (the test above); every doline shaft leads from
+   the doline's floor down to a level (task 6 found most were upside
+   down; the test now checks it). **Met.**
+6. **Springs:** `karst_springs_open_on_valley_sides` (29 spring
+   passages in a window, 18 open where a valley side cuts them);
+   `contact_springs_sit_on_their_contact` (342 in 1 600 km², each on an
+   aquitard under an aquifer within 6 blocks, on a valley side). A
+   contact spring is fed by a perched table that the regional table does
+   not know of, and where it stands its level is the table (ADR-0031,
+   task 3). **Met, with that amendment.**
+7. **Near and far agree:** `caves_in_the_lod_as_near`; the LOD stays a
+   heightfield of `ground()` (ADR-0031 §7), and a pond's bed under a
+   spring passage is kept (task 3). **Met.**
+8. **The earlier milestones hold:** see *Task 6, the suite* below. Tests
+   changed on purpose: `the_water_table_follows_the_ground` (the table is
+   the sea's level under the sea, task 3) and
+   `caves_only_in_soluble_rock_and_water_only_below_the_table` (shafts
+   must go down, task 6). The lighting invariants hold in caves
+   (`caves_are_dark_unless_open_whatever_arrives_first`). **Met.**
+9. **Sound and fast:** `caves_are_the_same_however_a_chunk_is_reached`
+   (a chunk alone, with its neighbours, and `block_at` agree);
+   `GENERATOR_VERSION` 36 → 41, one a task, each pinned. Chunk
+   generation +7%, world creation +6%, the LOD +0–3% against M18
+   (*Task 6*). `--bench` is the owner's. **Met but for the bench.**
+10. **The owner's walk:** to come.
+
+### For the walk
+
+Default world (seed `0x7e22ac0de`); the readout names the cave and its
+level. Heights are block y.
+
+- **Down a shaft from a doline to the active level**: (147 827, 35 946),
+  from y 13 to 2, level 0; (147 686, 36 077) and (147 629, 36 201)
+  beside it. Shafts to level 1: (145 439, 36 002), 24 → 14;
+  (146 835, 37 586). They are short (7–11 blocks): this is a low,
+  glaciated limestone pavement, the gallery's karst window.
+- **Along the active level to its spring**: the spring passages round
+  (145 217, 9, 35 064), out to the river at (145 088, 35 264).
+- **A dry upper level with a chamber**: level 2, a chamber 42 across at
+  (148 573, 13, 38 440), 14 blocks under the ground.
+- **A sump**: the active level under water at (147 902, 31, 35 085),
+  (147 964, 29, 35 160).
+- **A lava tube with a skylight**: on the coastal shield at
+  (111 523, 8 272): skylights at (111 000, 8 348), y 277 → 268, and
+  (110 892, 8 387); the gallery's section is along one.
+- **A rock shelter**: (39 505, 82, 15 991) under a butte's cap (the
+  gallery's section), (40 948, 115, 17 259) on the ridges below.
+- **Contact springs**: (33 563, 140), pool at y 20; (35 618, 126),
+  y 103; (36 409, 73), y 267.
+- **A sea cave**: not built.
+
+### What it carries forward
+
+- **Sea caves**, after cliffed coasts (owner, 2026-12-09): the coasts are
+  graded to the sea, 96% of shores no more than a block above it 8
+  blocks inland.
+- **Tubes in flood basalts**: left out (owner); the world's are old and
+  buried.
+- **Contact springs are pools only**: the perched aquifer behind one
+  holds no water in the rock, so digging behind a spring finds dry
+  stone. Wells and wet rock are phase 2's (groundwater that moves is a
+  non-goal here).
+- **Shafts are few where dolines are few**: one in about 3 km² on the
+  pavement. Dolines decide them; more shafts means more dolines, or
+  shafts that open without one (a pothole in bare rock), which is a
+  choice to make on the walk.
+- **No breakdown** over chambers, and **no decoration** (stalactites
+  wait for block shapes).
+- **The test windows are the default world's**; the cave map over other
+  seeds is a look worth taking before the walk closes it.

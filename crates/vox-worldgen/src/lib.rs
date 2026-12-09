@@ -682,7 +682,11 @@ pub enum DrainageSource {
 ///   40 — M19 task 5: rock shelters (ADR-0031 §5), hollows under a
 ///   caprock where a softer bed beneath it is cut back; sea caves
 ///   deferred until coasts have cliffs.
-pub const GENERATOR_VERSION: u32 = 40;
+///   41 — M19 task 6: a doline's shaft goes down to the highest level
+///   under its floor (version 40 built most of them upside down, from a
+///   node above it, carving nothing); caves never carve a hot spring's
+///   crust.
+pub const GENERATOR_VERSION: u32 = 41;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -3964,6 +3968,82 @@ mod tests {
         }
     }
 
+    /// Caves in the LOD as near (M19 criterion 7, ADR-0031 §7): at stride
+    /// 1, over a node holding a doline's shaft, a rock shelter or a lava
+    /// tube's skylight, the LOD's heights are the ground's; full
+    /// resolution differs from them only where an entrance opens at the
+    /// ground (a shaft, a spring's mouth, a skylight), never where a cave
+    /// is merely under it, and the entrances are a small share of the
+    /// node. A shelter is a notch in a cliff's face, under the ground of
+    /// its columns but for a block or two where it reaches the foot.
+    #[test]
+    fn caves_in_the_lod_as_near() {
+        use caves::Part;
+        let g = Generator::new(0x7e22ac0de, WorldShape::DEFAULT);
+        let caves = g.caves();
+        let top = |s: &caves::Shape| if s.a[1] > s.b[1] { s.a } else { s.b };
+        // Each with whether it must open at the ground.
+        let mut sites: Vec<([f64; 3], bool)> = Vec::new();
+        let karst = caves.shapes_near(&g, 145_200, 35_100, 149_200, 39_100);
+        sites.extend(
+            karst
+                .iter()
+                .filter(|s| s.part == Part::Shaft && s.a[0] == s.b[0] && s.a[2] == s.b[2])
+                .take(3)
+                .map(|s| (top(s), true)),
+        );
+        let shelters = caves.shelters_near(&g, 39_000, 15_500, 42_000, 18_500);
+        sites.extend(shelters.iter().step_by(7).take(3).map(|s| (s.a, false)));
+        let tubes = caves.tubes_near(&g, 110_000, 7_000, 113_000, 9_500);
+        sites.extend(
+            tubes
+                .iter()
+                .filter(|s| s.a[0] == s.b[0] && s.a[2] == s.b[2])
+                .take(3)
+                .map(|s| (top(s), true)),
+        );
+        assert_eq!(sites.len(), 9, "three of each kind");
+        let (mut holes, mut columns) = (0usize, 0usize);
+        for (site, opens) in sites {
+            let (x, z) = (site[0].floor() as i64, site[2].floor() as i64);
+            let (ox, oz) = ((x >> 5) << 5, (z >> 5) << 5);
+            let (heights, _, _, _, _) = g.lod_surface(ox, oz, 1, LodSampling::Exact);
+            let mut here = 0;
+            for cz in 0..32i64 {
+                for cx in 0..32i64 {
+                    let (wx, wz) = (ox + cx, oz + cz);
+                    let h = g.ground(wx, wz).0.height;
+                    assert_eq!(
+                        i64::from(heights[(cz * 32 + cx) as usize]),
+                        h,
+                        "({wx}, {wz})"
+                    );
+                    columns += 1;
+                    if let Some((part, _)) = g.cave_at(wx, h, wz) {
+                        assert!(
+                            matches!(
+                                part,
+                                Part::Shaft | Part::Spring | Part::RockShelter | Part::LavaTube
+                            ),
+                            "({wx}, {h}, {wz}): a {part:?} opens at the ground"
+                        );
+                        here += 1;
+                    }
+                }
+            }
+            assert!(
+                here > 0 || !opens,
+                "no entrance at the ground in the node of {site:?}"
+            );
+            holes += here;
+        }
+        eprintln!("{holes} entrance columns in {columns}");
+        assert!(
+            holes * 10 < columns,
+            "{holes} entrance columns in {columns}"
+        );
+    }
+
     /// The torus (ADR-0012) for M13's content: a column's biome, climate,
     /// patch and every block of its profile are the same on every lap, and
     /// columns either side of the seam are neighbours like any others —
@@ -5442,6 +5522,13 @@ mod tests {
             .take(4);
         // And lava tubes on a shield (task 4).
         let tubes = g.caves.tubes_near(&g, 110_000, 7_000, 113_000, 9_500);
+        // And doline shafts (task 6 found most were upside down).
+        let shafts: Vec<caves::Shape> = g
+            .caves
+            .shapes_near(&g, 145_200, 35_100, 149_200, 39_100)
+            .into_iter()
+            .filter(|s| s.part == caves::Part::Shaft && s.a[0] == s.b[0] && s.a[2] == s.b[2])
+            .collect();
         // And rock shelters under caprock (task 5).
         let shelters = g.caves.shelters_near(&g, 39_000, 15_500, 42_000, 18_500);
         for shape in caves
@@ -5451,6 +5538,7 @@ mod tests {
             .chain(springs)
             .chain(tubes.iter().step_by(7).take(6))
             .chain(shelters.iter().step_by(5).take(6))
+            .chain(shafts.iter().take(3))
         {
             let c = |k: usize| (shape.a[k].floor() as i64) >> 5;
             let chunk = g.generate_chunk(ChunkPos::new(c(0), c(1), c(2)));
@@ -5539,7 +5627,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (40, 0x9108_816a_1043_f4df);
+        const PINNED: (u32, u64) = (41, 0x6152_e72a_9508_24ff);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

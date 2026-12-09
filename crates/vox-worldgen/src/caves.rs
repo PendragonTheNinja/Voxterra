@@ -660,12 +660,11 @@ impl Caves {
                         }
                     }
                 }
-                // A shaft from the highest node up to a doline nearby.
-                let top = (0..LEVELS).rev().find_map(|k| c.levels[k].map(|y| (k, y)));
-                if let Some((k, y)) = top
+                // A shaft from a doline nearby down to a level under it.
+                if c.levels.iter().any(Option::is_some)
                     && self.h(i, j, 60) < self.params.shaft_share
                 {
-                    shapes.extend(self.shaft(g, i, j, c, k, y).into_iter().filter(near));
+                    shapes.extend(self.shaft(g, i, j, c).into_iter().filter(near));
                 }
             }
         }
@@ -770,10 +769,10 @@ impl Caves {
         [part(a, m), part(m, b)]
     }
 
-    /// A shaft from a node up to the floor of a doline within reach of its
-    /// cell, if one has a bowl there: down the doline's middle to the
-    /// node's level, and along it to the node.
-    fn shaft(&self, g: &Generator, i: i64, j: i64, c: &Cell, k: usize, y: f64) -> Vec<Shape> {
+    /// A shaft from the floor of a doline within reach of a cell, if one
+    /// has a bowl there, down its middle to the highest of the cell's
+    /// levels under the floor, and along that level to its node.
+    fn shaft(&self, g: &Generator, i: i64, j: i64, c: &Cell) -> Vec<Shape> {
         let (xi, zi) = (c.x.floor() as i64, c.z.floor() as i64);
         let centre = g
             .karst
@@ -794,6 +793,16 @@ impl Caves {
         let top = ground as f64 + 2.0;
         let r = SHAFT_RADIUS.0 + (SHAFT_RADIUS.1 - SHAFT_RADIUS.0) * self.h(i, j, 61);
         let (sx, sz) = (dx as f64 + 0.5, dz as f64 + 0.5);
+        // Down to the highest level under the doline's floor: the ground
+        // at the doline is lower than at the node's own column, so the
+        // cell's highest node may stand level with it or above.
+        let Some((k, y)) = (0..LEVELS).rev().find_map(|k| {
+            c.levels[k]
+                .filter(|&y| y + r - 1.0 <= (ground - 4) as f64)
+                .map(|y| (k, y))
+        }) else {
+            return Vec::new();
+        };
         let floor = y + r - 1.0;
         // Water cut it only through rock it dissolves: a shaft is there
         // only if every bed from the doline's floor down to the level is.
@@ -1257,6 +1266,13 @@ mod world_tests {
         for s in &shafts {
             let (x, z) = (s.a[0].floor() as i64, s.a[2].floor() as i64);
             let ground = g.surface_height(x, z);
+            // Down from the doline's floor: a node level with it or above
+            // has no shaft (version 40 had them, upside down).
+            assert!(
+                s.a[1] <= (ground - 4) as f64,
+                "shaft at ({x}, {z}) goes nowhere: floor {} under ground {ground}",
+                s.a[1]
+            );
             for y in (s.a[1].ceil() as i64)..=ground {
                 let b = g.block_at(x, y, z);
                 assert!(
@@ -1269,7 +1285,10 @@ mod world_tests {
             "{} shafts, every one open from its doline to its level",
             shafts.len()
         );
-        assert!(!shafts.is_empty(), "no shafts");
+        // Most of version 40's 45 here were upside down (a node above its
+        // doline's floor) and carved nothing; the rest are what this
+        // glaciated pavement's few dolines allow.
+        assert!(shafts.len() >= 5, "only {} shafts", shafts.len());
         assert!(t[2] > 0, "no stream on the present level");
         assert!(t[3] * 10 <= t[1].max(1), "older levels hold water: {t:?}");
     }
