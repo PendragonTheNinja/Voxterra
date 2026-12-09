@@ -219,10 +219,14 @@ As §5 says, with these specifics:
   are follows the site's height (30–150 blocks: lone towers on the plain
   near base level, crowded cones on uplands), and with it their width,
   density and profile (`h = H·(1 − rᵖ)`, p 6 for a tower's walls, 1.6 for
-  a cone). They rise from the stripped plain, need a run of carbonate at
-  least 150 thick at their foot, and stop at its top, so a tower is its
-  own rock. A plain down to 30 blocks under the sea carries them as
-  islands.
+  a cone), each drawn out along an axis (the short way 0.6–1 of the long)
+  with a 40-block wobble in its outline. They rise from the stripped
+  plain. The site's centre decides whether a tower stands: a run of
+  carbonate at least 150 thick at its foot. Deciding column by column cut
+  towers off in straight walls wherever the rock under one edge changed,
+  which Earth does not do. Each column stops at its own carbonate's top
+  (the site's where its foot is out of it), so a tower is its own rock.
+  A plain down to 30 blocks under the sea carries them as islands.
 - **Dolines** stand on a 64-block lattice, 5–30 in radius, a quarter to a
   third as deep as wide, kept by the wetness at the site (1–2); at full
   weight a site has up to two lesser bowls, and a column in more than one

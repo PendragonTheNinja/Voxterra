@@ -1850,7 +1850,9 @@ mod geology_map {
             .collect();
         let mut img = vec![0u8; px * px * 3];
         let mut land = 0u64;
-        let mut forms: BTreeMap<&'static str, (u32, Vec<(i64, i64)>)> = BTreeMap::new();
+        /// Columns of a karst form, and a few places to find one.
+        type Tally = (u32, Vec<(i64, i64)>);
+        let mut forms: BTreeMap<&'static str, Tally> = BTreeMap::new();
         for k in 0..px * px {
             let (h, form) = cells[k];
             let (i, j) = (k % px, k / px);

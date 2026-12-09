@@ -86,6 +86,8 @@ pub struct Generator {
     deposits: landform::Deposits,
     inselbergs: landform::Inselbergs,
     karst: landform::Karst,
+    /// The noise that roughens karst towers' outlines (~40 blocks).
+    karst_outline: elevation::LandformNoise,
     /// The noise that roughens inselbergs' outlines (~150 blocks).
     outline: elevation::LandformNoise,
     /// Rain's grooves down an inselberg's flanks (M15 task 6).
@@ -648,6 +650,7 @@ impl Generator {
             inselbergs: landform::Inselbergs::new(seed, shape),
             karst: landform::Karst::new(seed, shape),
             outline: elevation::LandformNoise::new(shape, 150, 0xB0_0010),
+            karst_outline: elevation::LandformNoise::new(shape, 40, 0xCA_0010),
             grooves: elevation::LandformNoise::new(shape, 12, 0xB0_0011),
             dissection: landform::Dissection::new(shape),
             grounds: Arc::new(GroundCache::default()),
@@ -1135,7 +1138,7 @@ impl Generator {
         if part.is_none() && rock.is_none() && cone.is_none() {
             formed.height = self.stripped(wx, wz, base, strata);
             // Karst towers and cones (M18 task 4) on the stripped plain.
-            if let Some((h, _)) = self.tower(wx, wz, base, formed.height, strata) {
+            if let Some((h, _, _)) = self.tower(wx, wz, base, formed.height, strata) {
                 formed.height += h;
                 formed.rock = true;
             }
@@ -1304,8 +1307,10 @@ impl Generator {
 
     /// The karst tower or cone raising a column whose plain stands at
     /// `foot` (M18 task 4, ADR-0030 §5), and by how many blocks: in the
-    /// wet tropics, on carbonate at least [`TOWER_CARBONATE`] thick, and
-    /// never above the carbonate's top, so a tower is its own rock.
+    /// wet tropics, where the site's centre stands on carbonate at least
+    /// [`TOWER_CARBONATE`] thick (the site decides, so no tower is cut
+    /// off at a contact), and never above the carbonate's top, so a tower
+    /// is its own rock.
     fn tower(
         &self,
         wx: i64,
@@ -1313,7 +1318,7 @@ impl Generator {
         base: elevation::Surface,
         foot: i64,
         strata: &OnceCell<geology::Strata>,
-    ) -> Option<(i64, landform::KarstForm)> {
+    ) -> Option<(i64, landform::KarstForm, (i64, i64))> {
         if base.height < -TOWER_SEA_DEPTH {
             return None;
         }
@@ -1325,8 +1330,8 @@ impl Generator {
         if t < warm_from || precip < TOWER_DRY_MARGIN * TOWER_WET.0 * biome::aridity_threshold(t) {
             return None;
         }
-        let wobble = self.elevation.noise(wx, wz, &self.outline);
-        let (h, form) = self.karst.tower(wx, wz, wobble, |sx, sz| {
+        let wobble = self.elevation.noise(wx, wz, &self.karst_outline);
+        let (h, form, (sx, sz)) = self.karst.tower(wx, wz, wobble, |sx, sz| {
             let (sea_c, precip) = self.climate().sample(sx, sz);
             let h = self.elevation.height(sx, sz).max(0);
             let t = climate::temperature_at(sea_c, h);
@@ -1341,13 +1346,18 @@ impl Generator {
                 climate::smoothstep(TOWER_CROWD.0, TOWER_CROWD.1, h as f32),
             )
         })?;
-        let strata = strata.get_or_init(|| self.geology().strata(&self.elevation, wx, wz));
-        let (low, high) = carbonate_run(strata, foot)?;
+        let at_site = self.geology().strata(&self.elevation, sx, sz);
+        let site_foot = self.elevation.height(sx, sz);
+        let (low, high) = carbonate_run(&at_site, site_foot)?;
         if high - low + 1 < TOWER_CARBONATE {
             return None;
         }
-        let h = (h.round() as i64).min(high - foot);
-        (h > 0).then_some((h, form))
+        // Its top: the carbonate's here, or, where the column's foot is
+        // out of it (beds dip under a tower's edge), the site's.
+        let strata = strata.get_or_init(|| self.geology().strata(&self.elevation, wx, wz));
+        let top = carbonate_run(strata, foot).map_or(high, |(_, t)| t);
+        let h = (h.round() as i64).min(top - foot);
+        (h > 0).then_some((h, form, (sx, sz)))
     }
 
     /// What karst made of a dry column above the sea (M18 task 4,
@@ -1600,7 +1610,7 @@ impl Generator {
         let (_, f, part, _) = self.landformed_in(wx, wz, &strata);
         if part.is_none() && f.rock && f.dome == 0 {
             let foot = self.stripped(wx, wz, base, &strata);
-            if let Some((_, form)) = self.tower(wx, wz, base, foot, &strata) {
+            if let Some((_, form, _)) = self.tower(wx, wz, base, foot, &strata) {
                 return Some(form);
             }
         }
@@ -3188,13 +3198,20 @@ mod tests {
                     K::Tower | K::Cone => {
                         let (sea_c, _) = g.climate().sample(x, z);
                         let t = climate::temperature_at(sea_c, base.height.max(0));
+                        // Its site stands on thick carbonate, and it rises
+                        // no higher than the carbonate's top.
                         let foot = g.stripped(x, z, base, &OnceCell::new());
                         let (_, f, _) = g.landformed(x, z);
-                        let run = carbonate_run(&strata, foot);
+                        let site = g.tower(x, z, base, foot, &OnceCell::new()).map(|t| t.2);
+                        let run = site.and_then(|(sx, sz)| {
+                            let at = g.geology().strata(&g.elevation, sx, sz);
+                            carbonate_run(&at, g.elevation.height(sx, sz))
+                        });
+                        let top = carbonate_run(&strata, foot).map(|r| r.1);
                         t >= landform::WEATHERING_FROM_C
                             && g.wetness(x, z, base.height.max(0)) >= 1.0
                             && run.is_some_and(|(lo, hi)| {
-                                hi - lo + 1 >= TOWER_CARBONATE && f.height <= hi
+                                hi - lo + 1 >= TOWER_CARBONATE && f.height <= top.unwrap_or(hi)
                             })
                     }
                 };
@@ -4921,7 +4938,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (35, 0x19ad_a879_c560_0163);
+        const PINNED: (u32, u64) = (35, 0xb3e1_8513_c31e_9b36);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

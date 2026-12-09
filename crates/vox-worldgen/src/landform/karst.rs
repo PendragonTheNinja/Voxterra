@@ -51,8 +51,11 @@ const CONE_WIDER: f64 = 0.4;
 /// and a crowded cone's slopes.
 const TOWER_POWER: f32 = 6.0;
 const CONE_POWER: f32 = 1.6;
-/// How much the outline wobbles, a share of the radius.
-const OUTLINE: f64 = 0.25;
+/// How much the outline wobbles, a share of the radius (a noise of about
+/// 40 blocks, finer than a tower), and the short axis's length against
+/// the long's: towers follow the joints, never quite round.
+const OUTLINE: f64 = 0.3;
+const ASPECT: (f64, f64) = (0.6, 1.0);
 
 /// A doline's depth against its width (a quarter to a third, ADR-0030
 /// §5), and the share of doline sites kept at full weight.
@@ -133,25 +136,32 @@ impl Karst {
         }
     }
 
-    /// The tower or cone raising a column, and by how many blocks, if
-    /// any. `site(x, z)` gives a site centre's weight and how crowded
-    /// karst is there (`[0, 1]`: 0 lone towers, 1 crowded cones); it is
-    /// asked only for sites that could reach the column. `wobble` is a
-    /// noise in `[-1, 1]` that roughens the outlines.
+    /// The tower or cone raising a column, by how many blocks, and its
+    /// site's centre, if any. `site(x, z)` gives a site centre's weight
+    /// and how crowded karst is there (`[0, 1]`: 0 lone towers, 1 crowded
+    /// cones); it is asked only for sites that could reach the column,
+    /// and decides for the whole of a site, so none is cut off. `wobble`
+    /// is a noise in `[-1, 1]` that roughens the outlines.
     pub fn tower(
         &self,
         x: i64,
         z: i64,
         wobble: f32,
         mut site: impl FnMut(i64, i64) -> (f32, f32),
-    ) -> Option<(f32, KarstForm)> {
-        let mut best: Option<(f32, KarstForm)> = None;
+    ) -> Option<(f32, KarstForm, (i64, i64))> {
+        let mut best: Option<(f32, KarstForm, (i64, i64))> = None;
         let reach = TOWER.radius.1 * (1.0 + CONE_WIDER) * (1.0 + OUTLINE);
         let outline = 1.0 + OUTLINE * f64::from(wobble);
         self.sites_near(0, &TOWER, x, z, reach, |s| {
-            // Out of reach even at its widest: no need to ask its weight.
+            // Along and across its long axis, the short way stretched.
             let (dx, dz) = (x as f64 + 0.5 - s.x, z as f64 + 0.5 - s.z);
-            let d = (dx * dx + dz * dz).sqrt();
+            let a = s.h[2] * std::f64::consts::PI;
+            let (ax, az) = (a.cos(), a.sin());
+            let aspect = ASPECT.0 + (ASPECT.1 - ASPECT.0) * s.h[3];
+            let along = dx * ax + dz * az;
+            let across = (-dx * az + dz * ax) / aspect;
+            // Out of reach even at its widest: no need to ask its weight.
+            let d = (along * along + across * across).sqrt();
             if d >= s.radius * (1.0 + CONE_WIDER) * outline {
                 return;
             }
@@ -174,7 +184,7 @@ impl Karst {
                 KarstForm::Tower
             };
             if h >= 0.5 && best.is_none_or(|b| h > b.0) {
-                best = Some((h, form));
+                best = Some((h, form, (s.x.floor() as i64, s.z.floor() as i64)));
             }
         });
         best
@@ -324,7 +334,7 @@ mod tests {
             for x in (0..4_000).step_by(3) {
                 assert!(k.tower(x, z, 0.0, |_, _| (0.0, 0.0)).is_none());
                 assert!(k.doline(x, z, |_, _| 0.0).is_none());
-                if let Some((h, _)) = k.tower(x, z, 0.0, |_, _| (1.0, 0.5)) {
+                if let Some((h, _, _)) = k.tower(x, z, 0.0, |_, _| (1.0, 0.5)) {
                     assert!(h <= TOWER_HEIGHT.1);
                     towers += 1;
                 }
