@@ -439,6 +439,12 @@ what was built; sea caves wait for cliffed coasts (the owner's word,
 that counts and the owner's walk (criterion 10) are his. This section
 becomes the retrospective when he has walked version 41 or later.
 
+### Task 6, the suite
+
+The full suite passes on version 41: vox-core 311, vox-mesh 76,
+vox-worldgen 187, vox-render 21, vox-app 21. `every_biome_in_every_world`
+and `every_landform_in_every_world` pass (1 398 s, release).
+
 ### Criteria
 
 1. **ADR first:** ADR-0031, written before task 1, with an *As built*
@@ -532,6 +538,10 @@ level. Heights are block y.
   shafts that open without one (a pothole in bare rock), which is a
   choice to make on the walk.
 - **No breakdown** over chambers, and **no decoration** (stalactites
-  wait for block shapes).
+  wait for block shapes). Breakdown matters more than it sounds: a
+  chamber (16–52 across) is wider than its node's 12 blocks of cover, so
+  some have roofs 2 blocks thick (the gallery's shaft section). Either
+  the cover rule should count a chamber's height, or a thin roof should
+  fall in as a collapse doline, which is what Earth does.
 - **The test windows are the default world's**; the cave map over other
   seeds is a look worth taking before the walk closes it.
