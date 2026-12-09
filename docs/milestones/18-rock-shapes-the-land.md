@@ -127,7 +127,8 @@ the checklist will test *Landscape reflects rock*; today nothing can.
 4. **Karst**: dolines and uvalas, pavement, cones and towers. New
    blocks only if needed (limestone pavement is the bed's own rock). One
    generator version. **Built 2026-12-09 (version 35).**
-5. **Fault scarps and salt domes.** One generator version.
+5. **Fault scarps and salt domes.** One generator version. **Built
+   2026-12-09 (version 36).**
 6. **Every world, the gallery, the retrospective draft.**
 
 ## Non-goals
@@ -304,3 +305,31 @@ the checklist will test *Landscape reflects rock*; today nothing can.
   in the default world; 383 banks, none a slot). Its six largest had
   become one tropical river's delta, lakes and wetlands, with 35 dry
   banks.
+
+## Task 5 as built (2026-12-09, `GENERATOR_VERSION` 36)
+
+- **Fault scarps**: a rift's wall, a smooth ramp before, is a staircase
+  of four normal faults whose throws and places wander along the rift by
+  the along-strike noise; where a throw is small its step fades, so two
+  to four scarps show, each about 17 blocks wide, with the block behind
+  tilted back. `rift_walls_step_down_in_faults`: 92 of 117 walls walked
+  across show 2–4 scarps (none did before).
+- **The beds follow the faults.** The first version stepped the ground
+  and nothing under it (`task5-rift-section-before.png`): the geology's
+  envelope stands at the shoulders, so the floor's ground cut down
+  through beds at the shoulders' height, and its own fault blocks
+  (520 wide, hashed) matched no scarp. The elevation now gives the
+  geology a rift's whole drop by the same staircase, from the same
+  measure across the rift: the floor is a dropped block whose beds are
+  the shoulders', and each scarp breaks them. `rift_beds_step_at_the_scarps`
+  failed first (the datum climbed 0.09 of the ground's climb at a
+  scarp) and now passes (0.97).
+- **Salt domes**: a 4 096-block lattice, kept where a rock-salt bed lies
+  300 or more down; a column of rock salt 300–1 500 across from the bed
+  to a roof 3–160 under the ground, a gypsum cap, younger units pierced
+  and older ones left, the beds round it bent up. At the surface, where
+  its roof is within 80 of the ground: a hill up to 22 high in a dry
+  climate, a hollow up to 16 deep in a wet one, cut before the network
+  so it fills as a lake. `salt_domes_rise_from_salt_and_pierce_only_younger`
+  (criterion 7).
+- Instruments: `cross_section` shows both (gallery `task5-*`).

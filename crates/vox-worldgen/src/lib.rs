@@ -332,6 +332,12 @@ const TOWER_SCAN: i64 = 400;
 /// Where karst crowds into cones (fengcong) rather than standing apart
 /// as towers (fenglin): the site's height over the sea, blocks.
 const TOWER_CROWD: (f32, f32) = (30.0, 150.0);
+/// Salt domes at the surface (M18 task 5): a hill this high where the
+/// wetness is under the first of these, fading out by the second; a
+/// hollow this deep from the second, full by the third.
+pub(crate) const SALT_WET: (f32, f32, f32) = (0.6, 1.0, 1.5);
+const SALT_HILL: f32 = 22.0;
+const SALT_HOLLOW: f32 = 16.0;
 /// Limestone pavement where the ice age's ice weight was at least this,
 /// on ground at least this rough (the ice scoured uplands and left its
 /// till on the lowlands), in patches: where the surface-patch noise is
@@ -629,7 +635,12 @@ pub enum DrainageSource {
 ///   coast); dolines and uvalas on carbonate and gypsum where rain
 ///   dissolves it, and limestone pavement cut by grikes where the ice
 ///   age's ice scoured carbonate uplands, after it.
-pub const GENERATOR_VERSION: u32 = 35;
+///   36 — M18 task 5: structure at the surface (ADR-0030 §6). A rift's
+///   walls step down in two to four normal-fault scarps, and its beds
+///   drop with the floor and break at each scarp; salt domes rise from
+///   deep rock-salt beds through younger cover under gypsum caps, as
+///   hills in dry climates and hollows in wet ones.
+pub const GENERATOR_VERSION: u32 = 36;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -1143,6 +1154,9 @@ impl Generator {
                 formed.rock = true;
             }
         }
+        if part.is_none() && rock.is_none() && cone.is_none() {
+            formed.height += self.salt_dome(wx, wz, base);
+        }
         if let Some((h, _)) = self.deposit(wx, wz, base) {
             formed.height += h.round() as i64;
         }
@@ -1157,6 +1171,24 @@ impl Generator {
             formed.height += c.add.round() as i64;
         }
         (base, formed, part, flood)
+    }
+
+    /// How many blocks a salt dome near the ground raises (or, negative,
+    /// lowers) a column (M18 task 5, ADR-0030 §6): a low hill where the
+    /// climate is dry, a hollow where rain dissolves the salt, rounded
+    /// over its radius. Before the network, so a hollow holds a lake.
+    /// Never below the sea.
+    fn salt_dome(&self, wx: i64, wz: i64, base: elevation::Surface) -> i64 {
+        let Some((dome, d)) = self.geology().dome_at(&self.elevation, wx, wz) else {
+            return 0;
+        };
+        let wet = self.wetness(dome.x, dome.z, dome.ground);
+        let t = d / dome.radius;
+        let shape = 1.0 - t * t * t;
+        let hill = 1.0 - climate::smoothstep(SALT_WET.0, SALT_WET.1, wet);
+        let hollow = climate::smoothstep(SALT_WET.1, SALT_WET.2, wet);
+        let h = ((SALT_HILL * hill - SALT_HOLLOW * hollow) * shape).round() as i64;
+        h.max(SEA_LEVEL_BLOCKS + 1 - base.height).min(h.max(0))
     }
 
     /// How deep the stripping layer may wear a column (M18, ADR-0030 §3):
@@ -1587,6 +1619,9 @@ impl Generator {
             }
             if let Some(k) = self.karst_form(wx, wz) {
                 return Some(k.name());
+            }
+            if self.salt_dome(wx, wz, base) != 0 {
+                return Some("salt dome");
             }
             if w.body == Body::Dry && !s.rock && self.ridges(wx, wz, base, w.near) >= 3 {
                 return Some("dissected hills");
@@ -4956,7 +4991,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (35, 0xb3e1_8513_c31e_9b36);
+        const PINNED: (u32, u64) = (36, 0xabe6_e7a3_1763_4cf4);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

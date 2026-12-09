@@ -186,6 +186,21 @@ pub(crate) const RIFT_WANDER: f32 = 900.0;
 /// The shoulders either side of a rift are pushed up as the floor goes
 /// down, and fall away over the rest of the framework's reach.
 const RIFT_SHOULDER: f32 = 60.0;
+/// A rift's wall is a staircase of normal faults (M18 task 5, ADR-0030
+/// §6): this many faults across it, each at its share of the way across
+/// moved by up to this much along the rift, each scarp this share of the
+/// wall wide; the block behind each scarp tilted back by this share of the
+/// fault's throw, rising to the scarp and sinking toward the next fault.
+/// A fault's throw is the along-strike noise plus this, at least nothing,
+/// so where it is small a step fades out: two to four show.
+const RIFT_FAULTS: usize = 4;
+const FAULT_SHIFT: f32 = 0.08;
+const SCARP_WIDTH: f32 = 0.04;
+const FAULT_TILT: f32 = 0.3;
+const FAULT_THROW_BIAS: f32 = 0.35;
+/// How far apart along each axis the noise is read for each fault's place
+/// and throw (unrelated values from one field), blocks.
+const FAULT_NOISE_OFFSET: i64 = 3_001;
 
 // --- Relief ----------------------------------------------------------------
 
@@ -609,6 +624,76 @@ impl Elevation {
         self.value_noise(x, z, &n.0)
     }
 
+    /// How far a column lies across a rift's valley from its line (the
+    /// wall's own measure, wander included), where a rift is at full
+    /// strength: for the tests.
+    #[cfg(test)]
+    pub(crate) fn rift_across(&self, x: i64, z: i64) -> Option<f32> {
+        self.tectonics.column(x, z, |column| {
+            let (_, wander) = self.continent_from(column, x, z);
+            let mut t = None;
+            column.boundaries(|boundary, over, fade| {
+                if boundary == Boundary::Rift && fade > 0.9 {
+                    t = Some((over as f32 + wander * RIFT_WANDER).abs());
+                }
+            });
+            t
+        })
+    }
+
+    /// How far a rift has dropped the bedrock at a column below its
+    /// shoulder, blocks (zero or less): all of the floor's drop on the
+    /// floor, and up the wall by the same staircase of faults the surface
+    /// climbs, so the beds are broken where the ground is (M18 task 5).
+    /// 0 off every rift's wall and floor.
+    pub(crate) fn rift_drop(&self, x: i64, z: i64) -> f32 {
+        let (x, z) = (self.shape.canonical_x(x), self.shape.canonical_z(z));
+        self.tectonics.column_canonical(x, z, |column| {
+            let (_, wander) = self.continent_from(column, x, z);
+            let mut drop = 0.0f32;
+            column.boundaries(|boundary, over, fade| {
+                let (over, fade) = (over as f32, fade as f32);
+                if boundary != Boundary::Rift || fade <= 0.0 {
+                    return;
+                }
+                let t = (over + wander * RIFT_WANDER).abs();
+                let u =
+                    (t - RIFT_FLOOR_HALF_WIDTH) / (RIFT_WALL_HALF_WIDTH - RIFT_FLOOR_HALF_WIDTH);
+                if u >= 1.0 {
+                    return;
+                }
+                let wall = if u <= 0.0 {
+                    0.0
+                } else {
+                    self.fault_wall(x, z, u)
+                };
+                let n = self.value_noise(x, z, &self.along_strike) * 0.5 + 0.5;
+                let depth = lerp(RIFT_DEPTH.0, RIFT_DEPTH.1, n);
+                drop = drop.min((wall - 1.0) * (depth + RIFT_SHOULDER) * fade);
+            });
+            drop
+        })
+    }
+
+    /// How far up a rift's wall a column at `u` of the way across it
+    /// stands, 0 the floor and 1 the shoulder (M18 task 5, ADR-0030 §6):
+    /// [`RIFT_FAULTS`] normal faults, their places and throws varying along
+    /// the rift.
+    fn fault_wall(&self, x: i64, z: i64, u: f32) -> f32 {
+        let read = |k: i64| {
+            let o = FAULT_NOISE_OFFSET * k;
+            self.value_noise(x + o, z - o, &self.along_strike)
+        };
+        let mut places = [0.0f32; RIFT_FAULTS];
+        let mut throws = [0.0f32; RIFT_FAULTS];
+        for k in 0..RIFT_FAULTS {
+            places[k] =
+                (k as f32 + 0.5) / RIFT_FAULTS as f32 + FAULT_SHIFT * read(2 * k as i64 + 1);
+            throws[k] = (read(2 * k as i64 + 2) + FAULT_THROW_BIAS).max(0.0);
+        }
+        fault_profile(u, &places, &throws)
+    }
+
     /// The single composition point. Every stage feeds in here and nowhere
     /// else, so a future erosion pass has one place to attach.
     fn surface_canonical(&self, x: i64, z: i64) -> Surface {
@@ -659,10 +744,16 @@ impl Elevation {
                         // follows, by the noise that crinkles coasts: a
                         // rift is a chain of basins, not a canal.
                         let t = (over + wander * RIFT_WANDER).abs();
-                        let wall = smoothstep01(
-                            (t - RIFT_FLOOR_HALF_WIDTH)
-                                / (RIFT_WALL_HALF_WIDTH - RIFT_FLOOR_HALF_WIDTH),
-                        );
+                        let u = (t - RIFT_FLOOR_HALF_WIDTH)
+                            / (RIFT_WALL_HALF_WIDTH - RIFT_FLOOR_HALF_WIDTH);
+                        // Its wall steps down in faults (M18 task 5).
+                        let wall = if u <= 0.0 {
+                            0.0
+                        } else if u >= 1.0 {
+                            1.0
+                        } else {
+                            self.fault_wall(x, z, u)
+                        };
                         let away = smoothstep01(
                             (t - RIFT_WALL_HALF_WIDTH)
                                 / (BOUNDARY_REACH as f32 - RIFT_WALL_HALF_WIDTH),
@@ -991,6 +1082,32 @@ fn lattice(c: i64, scale: u64, n: u32) -> (u32, f32) {
 
 fn smoothstep(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
+}
+
+/// A staircase of normal faults across a rift's wall at `u` (`[0, 1]`):
+/// each fault at its place, stepping up by its share of the throws in a
+/// scarp [`SCARP_WIDTH`] wide, its block tilted back toward the next
+/// fault (or the shoulder). 0 at the floor's edge, 1 at the shoulder's.
+fn fault_profile(u: f32, places: &[f32], throws: &[f32]) -> f32 {
+    let total: f32 = throws.iter().sum();
+    let n = places.len();
+    let mut h = 0.0;
+    for k in 0..n {
+        let w = if total > 0.0 {
+            throws[k] / total
+        } else {
+            1.0 / n as f32
+        };
+        let step = smoothstep01((u - places[k]) / SCARP_WIDTH + 0.5);
+        let next = places
+            .get(k + 1)
+            .copied()
+            .unwrap_or(1.0)
+            .max(places[k] + SCARP_WIDTH);
+        let back = ((u - places[k]) / (next - places[k])).clamp(0.0, 1.0);
+        h += w * step * (1.0 + FAULT_TILT * (1.0 - back));
+    }
+    h
 }
 
 /// Smoothstep over a value already expressed as a 0..1 parameter, clamping
@@ -1506,6 +1623,110 @@ mod tests {
 
     /// The sea floor rises to a ridge where plates part, and a continent
     /// being pulled apart drops a valley between raised shoulders.
+    /// The fault staircase meets the floor at 0 and the shoulder at 1,
+    /// and each block behind a scarp is tilted back: higher at its scarp
+    /// than just before the next fault.
+    #[test]
+    fn fault_profile_steps_and_tilts() {
+        let places = [0.125, 0.375, 0.625, 0.875];
+        let throws = [1.0, 0.0, 1.0, 1.0];
+        assert!(fault_profile(0.0, &places, &throws).abs() < 1e-4);
+        assert!((fault_profile(1.0, &places, &throws) - 1.0).abs() < 1e-4);
+        // Behind the first scarp, its block falls toward the next fault.
+        let behind = fault_profile(0.125 + SCARP_WIDTH, &places, &throws);
+        let before_next = fault_profile(0.625 - SCARP_WIDTH, &places, &throws);
+        assert!(behind > before_next, "{behind} {before_next}");
+        // A fault without throw makes no step.
+        let a = fault_profile(0.375 - SCARP_WIDTH, &places, &throws);
+        let b = fault_profile(0.375 + SCARP_WIDTH, &places, &throws);
+        assert!(b <= a, "{a} {b}");
+    }
+
+    /// M18 criterion 7: a rift's walls step down in normal faults — two
+    /// to four steep scarps (steeper than 1 in 1, each rising at least 10
+    /// blocks) between the floor and the shoulder, not one smooth ramp.
+    /// Walked across each wall along whichever axis crosses it most
+    /// squarely.
+    #[test]
+    fn rift_walls_step_down_in_faults() {
+        let (mut walked, mut stepped, mut counts) = (0u32, 0u32, [0u32; 6]);
+        for seed in [SEED, 1, 2, 3] {
+            let e = Elevation::new(seed, WorldShape::DEFAULT);
+            let size = WorldShape::DEFAULT.size_x();
+            let mut here = 0;
+            for k in 0..400_000i64 {
+                if here == 40 {
+                    break;
+                }
+                let (x, z) = (k * 7_919 % size, k * 104_729 % size);
+                let Some(t) = e.rift_across(x, z) else {
+                    continue;
+                };
+                let mid = (RIFT_FLOOR_HALF_WIDTH + RIFT_WALL_HALF_WIDTH) / 2.0;
+                if (t - mid).abs() > 40.0 || e.surface(x, z).uplift > 0.0 {
+                    continue;
+                }
+                // The axis along which t changes fastest.
+                let rate = |dx: i64, dz: i64| {
+                    let a = e.rift_across(x - 8 * dx, z - 8 * dz);
+                    let b = e.rift_across(x + 8 * dx, z + 8 * dz);
+                    a.zip(b).map_or(0.0, |(a, b)| (b - a) / 16.0)
+                };
+                let (rx, rz) = (rate(1, 0), rate(0, 1));
+                let (dx, dz, r) = if rx.abs() > rz.abs() {
+                    (1, 0, rx)
+                } else {
+                    (0, 1, rz)
+                };
+                if r.abs() < 0.7 {
+                    continue;
+                }
+                let sign = r.signum() as i64;
+                let mut profile: Vec<(f32, i64)> = Vec::new();
+                for s in -500..=500i64 {
+                    let (px, pz) = (x + sign * s * dx, z + sign * s * dz);
+                    let Some(t) = e.rift_across(px, pz) else {
+                        continue;
+                    };
+                    if (RIFT_FLOOR_HALF_WIDTH - 20.0..RIFT_WALL_HALF_WIDTH + 20.0).contains(&t) {
+                        profile.push((t, e.height(px, pz)));
+                    }
+                }
+                if profile.len() < 300 || profile.windows(2).any(|w| w[1].0 <= w[0].0) {
+                    continue;
+                }
+                here += 1;
+                walked += 1;
+                // Scarps: runs steeper than 1 in 1, rising 10 or more.
+                let (mut scarps, mut rise) = (0usize, 0i64);
+                for w in profile.windows(2) {
+                    let dh = w[1].1 - w[0].1;
+                    if dh as f32 >= (w[1].0 - w[0].0) {
+                        rise += dh;
+                    } else {
+                        if rise >= 10 {
+                            scarps += 1;
+                        }
+                        rise = 0;
+                    }
+                }
+                if rise >= 10 {
+                    scarps += 1;
+                }
+                counts[scarps.min(5)] += 1;
+                if (2..=4).contains(&scarps) {
+                    stepped += 1;
+                }
+            }
+        }
+        eprintln!("{walked} walls walked; by scarps 0..5+: {counts:?}");
+        assert!(walked >= 60, "only {walked} rift walls walked");
+        assert!(
+            stepped * 10 >= walked * 7,
+            "{stepped} of {walked} rift walls step down in 2–4 faults: {counts:?}"
+        );
+    }
+
     #[test]
     fn ridges_rise_and_rifts_drop() {
         let (mut crest, mut plain) = (Vec::new(), Vec::new());

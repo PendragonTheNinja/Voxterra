@@ -353,8 +353,9 @@ belongs in the milestone's retrospective.*
   milestones"), milestone 18, *Rock Shapes the Land*, is in progress
   (`docs/milestones/18-rock-shapes-the-land.md`, ADR-0030 proposed):
   tasks 1 (rock in the erosion stage, v32), 2 (stripping to resistant
-  beds, v33) and 3 (M15's landforms on their rock, v34) are built; world creation is ~28% over M17's, against a 20%
-  budget (the spec's *Task 2 as built*).
+  beds, v33), 3 (M15's landforms on their rock, v34), 4 (karst, v35)
+  and 5 (fault scarps and salt domes, v36) are built; world creation is ~28% over M17's, against a 20% budget
+  (the spec's *Task 2 as built*).
 - **Open decision records:** ADR-0022 (relight and mesh off the frame) is
   proposed and its gate is met: the passes hold the frame thread ~320 ms
   of every sprinting second, and the 1% low is 72–77 fps against a median
@@ -373,7 +374,7 @@ belongs in the milestone's retrospective.*
   phase 2.
 - **Starting a new session:** clone fresh, confirm `git log` (and any
   unmerged session branch) holds the commits this section names, and run
-  the tests. Expect vox-core 311, vox-mesh 76, vox-worldgen 169,
+  the tests. Expect vox-core 311, vox-mesh 76, vox-worldgen 172,
   vox-render 21 and vox-app 20 passing. The ignored
   `every_biome_in_every_world` and `every_landform_in_every_world` run in
   release, about 14 minutes together. Then start the first unchecked item.

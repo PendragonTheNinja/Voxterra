@@ -31,9 +31,11 @@
 
 use std::sync::OnceLock;
 
+mod domes;
 mod intrusions;
 mod springs;
 mod volcanoes;
+pub use domes::{DOME_DEPTH, SaltDome};
 pub use intrusions::{Dike, Intrusions, PEGMATITE_SHELL, Pluton, Sill, edit, older};
 pub use springs::{Springs, Vent, VentKind, VentSetting, is_carbonate};
 pub use volcanoes::{Cone, Kind as VolcanoKind, Setting as VolcanoSetting, Volcano, Volcanoes};
@@ -556,11 +558,6 @@ const FORELAND_REACH: f32 = 3_200.0;
 /// Fold trains (§8 step 3): crest to crest, and how high.
 const FOLD_WAVELENGTH: f32 = 640.0;
 const FOLD_AMPLITUDE: f32 = 80.0;
-/// A rift's fault blocks: their width, the most one drops against the
-/// next, and their tilt.
-const FAULT_BLOCK: f32 = 520.0;
-const FAULT_THROW: f32 = 170.0;
-const FAULT_TILT: f32 = 0.14;
 /// How far either side of its line a rift's rocks reach.
 const RIFT_HALF_WIDTH: f32 = 1_300.0;
 /// A passive margin's reach either side of the shore.
@@ -644,6 +641,8 @@ pub struct Geology {
     fold_phase: LandformNoise,
     /// Plutons, dikes and sills, their lattices filled as columns ask.
     intrusions: OnceLock<Intrusions>,
+    /// Salt domes (M18 task 5), their lattice built on first use.
+    domes: OnceLock<domes::Domes>,
     /// Volcanoes, the same way (M17 task 3).
     volcanoes: OnceLock<Volcanoes>,
     /// Hot springs and fumaroles, the same way (M17 task 4).
@@ -738,6 +737,7 @@ impl Geology {
             banding: n(420, 8),
             fold_phase: n(6_000, 9),
             intrusions: OnceLock::new(),
+            domes: OnceLock::new(),
             volcanoes: OnceLock::new(),
             springs: OnceLock::new(),
             gullies: n(45, 10),
@@ -987,6 +987,12 @@ impl Geology {
 
     /// A column's stack (module docs, 3).
     fn stack(&self, elevation: &Elevation, x: i64, z: i64, w: &Weights) -> Units {
+        let mut units = self.stack_unpierced(elevation, x, z, w);
+        self.pierce(elevation, x, z, &mut units);
+        units
+    }
+
+    fn stack_unpierced(&self, elevation: &Elevation, x: i64, z: i64, w: &Weights) -> Units {
         let tectonics = elevation.tectonics();
         let terrane = tectonics.terranes()[w.terrane as usize];
         let province = province_of(w);
@@ -995,15 +1001,12 @@ impl Geology {
         let dip = self.noise(elevation, x, z, &self.dip) * DIP_AMPLITUDE;
         let phase = self.noise(elevation, x, z, &self.fold_phase);
         let fold = w.fold * FOLD_AMPLITUDE * wave(w.fold_over / FOLD_WAVELENGTH + phase);
+        // A rift's floor is a block dropped between faults, and its walls
+        // a staircase of them (M18 task 5): the envelope stands at the
+        // shoulders, so the beds go down with each block, as far as the
+        // ground does, and break where it steps.
         let fault = if w.rift > 0.0 {
-            let u = w.rift_over / FAULT_BLOCK;
-            let k = u.floor();
-            let f = u - k;
-            let h =
-                mix64(self.seed ^ 0xFA17 ^ (k as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-            let drop = (h % 1024) as f32 / 1024.0;
-            let tilt = if h & 1 << 20 == 0 { 1.0 } else { -1.0 };
-            w.rift * (tilt * (f - 0.5) * FAULT_BLOCK * FAULT_TILT - drop * FAULT_THROW)
+            elevation.rift_drop(x, z)
         } else {
             0.0
         };
@@ -1186,6 +1189,13 @@ impl Geology {
         self.intrude(elevation, x, z, &mut units);
         self.erupt(elevation, x, z, &mut units);
         units
+    }
+
+    /// A column's units before any salt dome pierced them: what a dome's
+    /// site reads to find the bed it rises from.
+    pub fn unpierced(&self, elevation: &Elevation, x: i64, z: i64) -> Units {
+        let w = self.weights(elevation, x, z);
+        self.stack_unpierced(elevation, x, z, &w)
     }
 
     /// The crystalline rock under a continent's cover (§6): by province,
@@ -2083,6 +2093,128 @@ mod tests {
         ] {
             assert!(rocks.contains_key(&rock.0), "no {rock:?} in any world");
         }
+    }
+
+    /// A rift's beds are broken where its wall is (M18 task 5): walking
+    /// up a wall, wherever the ground climbs a scarp, the structural datum
+    /// climbs with it, rather than the beds running smooth under steps.
+    #[test]
+    fn rift_beds_step_at_the_scarps() {
+        let (mut up, mut datum_up, mut scarps) = (0.0f64, 0.0f64, 0);
+        for g in worlds().into_iter().take(3) {
+            let e = g.elevation();
+            let geo = g.geology();
+            let size = WorldShape::DEFAULT.size_x(); // the first worlds are
+            let mut walls = 0;
+            for k in 0..400_000i64 {
+                let (x, z) = (k * 7_919 % size, k * 104_729 % size);
+                let Some(t) = e.rift_across(x, z) else {
+                    continue;
+                };
+                if (t - 590.0).abs() > 5.0 || e.surface(x, z).height <= 0 {
+                    continue;
+                }
+                // Across the wall: the way the distance from the line grows.
+                let a = e.rift_across(x + 8, z).unwrap_or(t);
+                let b = e.rift_across(x, z + 8).unwrap_or(t);
+                let (gx, gz) = ((a - t) / 8.0, (b - t) / 8.0);
+                let len = (gx * gx + gz * gz).sqrt();
+                if len < 0.5 {
+                    continue;
+                }
+                let (gx, gz) = (gx / len, gz / len);
+                let at = |d: f32| {
+                    let (px, pz) = (x + (gx * d).round() as i64, z + (gz * d).round() as i64);
+                    (
+                        e.surface(px, pz).height as f64,
+                        geo.units(e, px, pz).datum as f64,
+                    )
+                };
+                let line: Vec<(f64, f64)> = (-50..=50).map(|i| at(i as f32 * 4.0)).collect();
+                let rise = (line[100].0 - line[0].0) / 25.0; // per 16 blocks
+                if rise <= 0.0 {
+                    continue;
+                }
+                walls += 1;
+                for i in 0..line.len() - 4 {
+                    let ds = line[i + 4].0 - line[i].0;
+                    if ds > 3.0 * rise && ds > 8.0 {
+                        up += ds;
+                        datum_up += line[i + 4].1 - line[i].1;
+                        scarps += 1;
+                    }
+                }
+                if walls == 8 {
+                    break;
+                }
+            }
+        }
+        let share = datum_up / up;
+        println!("{scarps} scarp windows: the datum climbs {share:.2} of the ground's climb");
+        assert!(scarps > 20, "only {scarps} scarp windows");
+        assert!(share > 0.6, "beds climb only {share:.2} of the scarps");
+    }
+
+    /// Salt domes (M18 criterion 7): every dome rises from a rock-salt
+    /// bed at least [`DOME_DEPTH`] down at its site, is salt from that bed
+    /// to its roof under a gypsum cap, pierces only what is as young as its
+    /// salt or younger, and leaves what lies under its bed as it was. At
+    /// the surface it stands as a hill only where the climate is dry and
+    /// sinks as a hollow only where it is wet.
+    #[test]
+    fn salt_domes_rise_from_salt_and_pierce_only_younger() {
+        let (mut domes, mut hills, mut hollows) = (0, 0, 0);
+        for g in worlds() {
+            let geo = g.geology();
+            let e = g.elevation();
+            for d in geo.all_domes(e) {
+                domes += 1;
+                let before = geo.unpierced(e, d.x, d.z);
+                let after = geo.units(e, d.x, d.z);
+                // Its bed: salt, deep enough, of its age.
+                let bed = before.at(d.source);
+                assert_eq!(bed.rock, r::ROCK_SALT, "{d:?}");
+                assert_eq!(bed.age, d.age, "{d:?}");
+                assert!(d.ground - d.source >= DOME_DEPTH, "{d:?}");
+                let roof = d.roof(0.0);
+                // Salt through, gypsum on top; nothing older than the salt
+                // pierced.
+                for y in (d.source + 1..roof - d.cap.round() as i64).step_by(7) {
+                    let u = before.at(y);
+                    if u.age < d.age || u.env == Env::Deep {
+                        assert_eq!(after.at(y), u, "{d:?} pierced older rock at {y}");
+                    } else {
+                        assert_eq!(after.at(y).rock, r::ROCK_SALT, "{d:?} at {y}");
+                    }
+                }
+                if before.at(roof).age >= d.age {
+                    assert_eq!(after.at(roof).rock, r::GYPSUM, "{d:?}: no cap");
+                }
+                // Under its bed, nothing changed.
+                for y in [d.source - 40, d.source - 200] {
+                    assert_eq!(after.at(y), before.at(y), "{d:?} at {y}");
+                }
+                // At the surface, by climate.
+                if d.shows() {
+                    let base = e.surface(d.x, d.z);
+                    let h = g.salt_dome(d.x, d.z, base);
+                    let wet = g.wetness(d.x, d.z, d.ground);
+                    if h > 0 {
+                        hills += 1;
+                        assert!(wet < crate::SALT_WET.1, "{d:?}: a hill at wetness {wet}");
+                    } else if h < 0 {
+                        hollows += 1;
+                        assert!(wet > crate::SALT_WET.1, "{d:?}: a hollow at wetness {wet}");
+                    }
+                }
+            }
+        }
+        eprintln!("{domes} salt domes; {hills} hills, {hollows} hollows");
+        assert!(domes >= 20, "only {domes} salt domes");
+        assert!(
+            hills >= 1 && hollows >= 1,
+            "{hills} hills, {hollows} hollows"
+        );
     }
 
     /// Each setting its own plutons (ADR-0029 §3's table).
