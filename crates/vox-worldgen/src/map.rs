@@ -2451,10 +2451,11 @@ mod geology_map {
                     }
                 } else if wy == table && wy < ground[i] {
                     [0, 210, 255]
-                } else if let Some((kind, _)) = crate::ore::deposit_of(
-                    &ores,
-                    g.ores.params(),
-                    &crate::ore::Here {
+                } else if let Some(mineral) = {
+                    // The block as laid: rings, caps and veins show; a
+                    // sparse ore is drawn over its whole host, but a
+                    // porphyry's host is its rings, drawn as laid.
+                    let here = crate::ore::Here {
                         x,
                         y: wy,
                         z,
@@ -2462,9 +2463,14 @@ mod geology_map {
                         strata: &strata,
                         ground: ground[i],
                         body,
-                    },
-                ) {
-                    let mineral = crate::ore::mineral(kind);
+                    };
+                    let params = g.ores.params();
+                    crate::ore::ore_block(&ores, params, &here).or_else(|| {
+                        crate::ore::deposit_of(&ores, params, &here)
+                            .filter(|(k, _)| *k != crate::ore::Kind::Porphyry)
+                            .map(|(k, _)| crate::ore::mineral(k))
+                    })
+                } {
                     legend.insert(reg.get(mineral).name, rock_rgb(&reg, mineral));
                     rock_rgb(&reg, mineral)
                 } else {

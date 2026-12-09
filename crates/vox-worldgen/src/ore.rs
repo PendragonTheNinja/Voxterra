@@ -40,15 +40,41 @@ pub enum Kind {
     /// Where a coal seam near the ground caught fire, the beds over it
     /// baked brick-red (the Powder River's clinker).
     Clinker,
+    /// A shell of disseminated chalcopyrite (molybdenite deeper) round the
+    /// top of an arc's granodiorite or diorite stock, in rings of altered
+    /// rock, under a gossan where it nears the air (Bingham).
+    Porphyry,
+    /// Magnetite and chalcopyrite in pods where a pluton's heat met
+    /// limestone, now marble, over its roof.
+    Skarn,
+    /// Sheeted quartz veins with cassiterite and wolframite in the roof of
+    /// a collision belt's granite (Cornwall, the Erzgebirge).
+    Greisen,
+    /// A swarm of banded quartz veins with gold, from the ground down,
+    /// over an arc's or a hotspot's buried intrusion (the Comstock).
+    Epithermal,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [
+    pub const ALL: [Kind; 8] = [
         Kind::NativeCopper,
         Kind::BogIron,
         Kind::Potash,
         Kind::Clinker,
+        Kind::Porphyry,
+        Kind::Skarn,
+        Kind::Greisen,
+        Kind::Epithermal,
     ];
+
+    /// Whether a type is placed by M17's plutons rather than a lattice of
+    /// its own: the deposits around intrusions (task 2).
+    pub fn on_plutons(self) -> bool {
+        matches!(
+            self,
+            Kind::Porphyry | Kind::Skarn | Kind::Greisen | Kind::Epithermal
+        )
+    }
 
     /// For maps, the readout and the assay.
     pub fn name(self) -> &'static str {
@@ -57,6 +83,10 @@ impl Kind {
             Kind::BogIron => "bog iron",
             Kind::Potash => "potash in rock salt",
             Kind::Clinker => "burnt coal seam (clinker)",
+            Kind::Porphyry => "porphyry copper",
+            Kind::Skarn => "skarn",
+            Kind::Greisen => "tin-tungsten greisen",
+            Kind::Epithermal => "epithermal gold veins",
         }
     }
 
@@ -68,6 +98,10 @@ impl Kind {
             Kind::BogIron => 4,
             Kind::Potash => 400,
             Kind::Clinker => 16,
+            Kind::Porphyry => 420,
+            Kind::Skarn => 420,
+            Kind::Greisen => 340,
+            Kind::Epithermal => 120,
         }
     }
 
@@ -97,6 +131,12 @@ pub struct Params {
     pub bog_iron: Lattice,
     pub potash: Lattice,
     pub clinker: Lattice,
+    /// The deposits round intrusions: `cell` unused (their sites are the
+    /// plutons), `share` the plutons of the right kind that hold one.
+    pub porphyry: Lattice,
+    pub skarn: Lattice,
+    pub greisen: Lattice,
+    pub epithermal: Lattice,
     /// Native copper: a flood basalt's flows are this thick (least, most),
     /// and the top this many blocks of each is vesicular, the ore's host.
     pub flow: (i64, i64),
@@ -109,6 +149,22 @@ pub struct Params {
     /// near the ground the seam must come to have caught fire.
     pub bake: i64,
     pub burn_depth: i64,
+    /// Porphyry: the ore shell's reach below and above the stock's roof;
+    /// the share of the body's radius that is the core (inside it the
+    /// shell, outside it the green ring); the share of altered rock taken;
+    /// how far the shell must come to the ground for a gossan, the gossan's
+    /// depth and its share.
+    pub porphyry_shell: (f64, f64),
+    pub porphyry_core: f64,
+    pub altered: f64,
+    pub gossan_reach: i64,
+    pub gossan_depth: i64,
+    pub gossan: f64,
+    /// Skarn: how far above its contact, and the pods' size.
+    pub skarn_reach: i64,
+    pub pod: f64,
+    /// Greisen: its sheets' reach below and above the granite's roof.
+    pub greisen_span: (f64, f64),
 }
 
 impl Default for Params {
@@ -138,12 +194,45 @@ impl Default for Params {
                 radius: (40.0, 90.0),
                 grade: 0.9,
             },
+            porphyry: Lattice {
+                cell: 0,
+                share: 0.35,
+                radius: (75.0, 200.0),
+                grade: 0.05,
+            },
+            skarn: Lattice {
+                cell: 0,
+                share: 0.5,
+                radius: (50.0, 120.0),
+                grade: 0.45,
+            },
+            greisen: Lattice {
+                cell: 0,
+                share: 0.5,
+                radius: (100.0, 250.0),
+                grade: 0.15,
+            },
+            epithermal: Lattice {
+                cell: 0,
+                share: 0.4,
+                radius: (150.0, 350.0),
+                grade: 0.08,
+            },
             flow: (8, 16),
             flow_top: 2,
             stain: 0.35,
             potash_top: 3,
             bake: 5,
             burn_depth: 10,
+            porphyry_shell: (60.0, 80.0),
+            porphyry_core: 0.45,
+            altered: 0.6,
+            gossan_reach: 60,
+            gossan_depth: 5,
+            gossan: 0.85,
+            skarn_reach: 14,
+            pod: 5.0,
+            greisen_span: (40.0, 25.0),
         }
     }
 }
@@ -161,6 +250,43 @@ pub struct Deposit {
     pub id: u64,
     /// Native copper: its flows' thickness.
     pub flow: i64,
+    /// Round an intrusion: its pluton, as M17 placed it — centre (in the
+    /// asking frame), long axis and stretch, radius, and its roof at the
+    /// centre falling by `dome` to the wall ([`Deposit::roof`]).
+    pub pluton: Option<Stock>,
+    /// Veins (greisen, epithermal): their strike, a unit vector, the
+    /// spacing between them and their half-thickness, and how many
+    /// (epithermal's swarm; greisen's sheets fill the body).
+    pub strike: (f64, f64),
+    pub spacing: f64,
+    pub thick: f64,
+    pub veins: i64,
+}
+
+/// The pluton a deposit round an intrusion belongs to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stock {
+    pub x: f64,
+    pub z: f64,
+    pub dir: (f64, f64),
+    pub aspect: f64,
+    pub radius: f64,
+    pub top: f64,
+    pub dome: f64,
+    pub rock: BlockId,
+}
+
+impl Stock {
+    /// Its roof over a column, as M17's units have it (the outline's lobes
+    /// aside, which move the wall, not the roof): `None` beyond the wall.
+    pub fn roof(&self, x: f64, z: f64) -> Option<f64> {
+        let (dx, dz) = (x - self.x, z - self.z);
+        let along = dx * self.dir.0 + dz * self.dir.1;
+        let across = dx * self.dir.1 - dz * self.dir.0;
+        let s = self.aspect.sqrt();
+        let t = ((along / s).powi(2) + (across * s).powi(2)).sqrt() / self.radius;
+        (t < 1.0).then_some(self.top - self.dome * t * t)
+    }
 }
 
 impl Deposit {
@@ -208,6 +334,52 @@ pub fn mineral(kind: Kind) -> BlockId {
         Kind::BogIron => r::LIMONITE,
         Kind::Potash => r::SYLVITE,
         Kind::Clinker => r::CLINKER,
+        Kind::Porphyry => r::CHALCOPYRITE,
+        Kind::Skarn => r::MAGNETITE,
+        Kind::Greisen => r::CASSITERITE,
+        Kind::Epithermal => r::QUARTZ_VEIN,
+    }
+}
+
+/// The top of a pluton's rock in a column between `lo` and `hi` (a
+/// granite's pegmatite shell counted as it): where its contact is, if it
+/// is there at all.
+fn contact(strata: &Strata, rock: BlockId, lo: i64, hi: i64) -> Option<i64> {
+    let mut top = None;
+    strata.runs(lo, hi, |_, high, r| {
+        if top.is_none() && (r == rock || (rock == r::GRANITE && r == r::PEGMATITE)) {
+            top = Some(high);
+        }
+    });
+    top
+}
+
+/// Whether a block is hard rock an alteration or a vein can take: not
+/// soil, water, ice, sediment or air.
+fn hard(b: BlockId) -> bool {
+    geology::rock_class(b) != geology::RockClass::Other || b == r::PEGMATITE
+}
+
+/// The ground a gossan can make its own: rock or the soil over it, not
+/// water, ice or snow.
+fn crust(b: BlockId) -> bool {
+    !matches!(b, r::AIR | r::WATER | r::ICE | r::SNOW)
+}
+
+/// Where a block lies across a deposit's veins: the distance from the
+/// nearest vein's middle, blocks. Greisen's sheets repeat across the whole
+/// body; epithermal's swarm is `veins` sheets centred on the deposit.
+fn vein_distance(d: &Deposit, x: f64, z: f64) -> f64 {
+    let across = (x - d.x) * d.strike.1 - (z - d.z) * d.strike.0;
+    if d.veins == 0 {
+        let m = across.rem_euclid(d.spacing);
+        m.min(d.spacing - m)
+    } else {
+        let half = (d.veins - 1) as f64 * 0.5;
+        let k = (across / d.spacing + half)
+            .round()
+            .clamp(0.0, (d.veins - 1) as f64);
+        (across - (k - half) * d.spacing).abs()
     }
 }
 
@@ -302,6 +474,45 @@ fn in_host(d: &Deposit, p: &Params, h: &Here) -> bool {
                 top >= h.ground - p.burn_depth
             })
         }
+        Kind::Porphyry => {
+            let Some(stock) = d.pluton else { return false };
+            if h.y >= h.ground - p.gossan_depth && crust(h.base) {
+                // The cap: over a shell that comes near the air.
+                return stock.top + p.porphyry_shell.1 >= (h.ground - p.gossan_reach) as f64;
+            }
+            hard(h.base) && h.y as f64 >= stock.top - p.porphyry_shell.0 - p.porphyry_shell.1
+        }
+        Kind::Skarn => {
+            let Some(stock) = d.pluton else { return false };
+            if !matches!(
+                h.base,
+                r::MARBLE | r::LIMESTONE | r::FOSSIL_LIMESTONE | r::DOLOSTONE | r::STROMATOLITE
+            ) {
+                return false;
+            }
+            // Within reach of the contact: the pluton's rock a few blocks
+            // under it.
+            (1..=p.skarn_reach).any(|k| {
+                let r = h.strata.rock(h.y - k);
+                r == stock.rock || (stock.rock == r::GRANITE && r == r::PEGMATITE)
+            })
+        }
+        Kind::Greisen => {
+            let Some(stock) = d.pluton else { return false };
+            let (px, pz) = (h.x as f64 + 0.5, h.z as f64 + 0.5);
+            let Some(roof) = stock.roof(px, pz) else {
+                return false;
+            };
+            let z = h.y as f64 - roof;
+            hard(h.base)
+                && z >= -p.greisen_span.0
+                && z <= p.greisen_span.1
+                && vein_distance(d, px, pz) < d.thick
+        }
+        Kind::Epithermal => {
+            let (px, pz) = (h.x as f64 + 0.5, h.z as f64 + 0.5);
+            hard(h.base) && vein_distance(d, px, pz) < d.thick
+        }
     }
 }
 
@@ -328,13 +539,84 @@ fn body(d: &Deposit, p: &Params, h: &Here, reach: f64) -> Option<BlockId> {
         Kind::Potash => (roll < d.grade_at(reach)).then_some(r::SYLVITE),
         // Baked through near the middle, patchy toward the edge.
         Kind::Clinker => (roll < d.grade * (1.0 - reach * reach * reach)).then_some(r::CLINKER),
+        Kind::Porphyry => porphyry(d, p, h, reach, roll),
+        Kind::Skarn => {
+            // Pods: cells of a few blocks, some of them ore.
+            let c = p.pod as i64;
+            let pod = hash3(
+                (h.x - d.x.floor() as i64).div_euclid(c),
+                h.y.div_euclid(c),
+                (h.z - d.z.floor() as i64).div_euclid(c),
+                d.id ^ 0x90D,
+            );
+            if pod >= d.grade_at(reach) {
+                None
+            } else if roll < 0.55 {
+                Some(r::MAGNETITE)
+            } else if roll < 0.7 {
+                Some(r::CHALCOPYRITE)
+            } else {
+                None
+            }
+        }
+        Kind::Greisen => {
+            let g = d.grade_at(reach);
+            Some(if roll < g {
+                r::CASSITERITE
+            } else if roll < g * 1.35 {
+                r::WOLFRAMITE
+            } else {
+                r::QUARTZ_VEIN
+            })
+        }
+        Kind::Epithermal => Some(if roll < d.grade_at(reach) {
+            r::GOLD_QUARTZ
+        } else {
+            r::QUARTZ_VEIN
+        }),
     }
+}
+
+/// A porphyry's block (`docs/geology.md` §13): the ore shell round the
+/// stock's roof, chalcopyrite with molybdenite in its deeper half; pale
+/// clay-altered rock over the core; green altered rock in a ring outside
+/// it; a rust-red gossan over it where the shell comes near the air.
+fn porphyry(d: &Deposit, p: &Params, h: &Here, reach: f64, roll: f64) -> Option<BlockId> {
+    let stock = d.pluton.expect("a porphyry has its stock");
+    if h.y >= h.ground - p.gossan_depth && crust(h.base) {
+        return (reach < p.porphyry_core && roll < p.gossan).then_some(r::GOSSAN);
+    }
+    // The shell follows the roof.
+    let z = h.y as f64
+        - stock
+            .roof(h.x as f64 + 0.5, h.z as f64 + 0.5)
+            .unwrap_or(stock.top);
+    let (below, above) = p.porphyry_shell;
+    let core = reach / p.porphyry_core;
+    if core < 1.0 && z >= -below && z <= above {
+        let g = d.grade * (1.0 - core * core);
+        if roll < g {
+            return Some(if z < -below * 0.4 && roll < g * 0.3 {
+                r::MOLYBDENITE
+            } else {
+                r::CHALCOPYRITE
+            });
+        }
+    }
+    if core < 0.7 && z > 0.0 {
+        return (roll < p.altered).then_some(r::ARGILLIC_ROCK);
+    }
+    if core >= 1.0 && z > -below {
+        return (roll < p.altered * (1.0 - reach)).then_some(r::PROPYLITIC_ROCK);
+    }
+    None
 }
 
 /// The ore lattices of one world.
 #[derive(Clone, Copy, Debug)]
 pub struct Ores {
     seed: u64,
+    shape: WorldShape,
     size: (i64, i64),
     params: Params,
 }
@@ -347,6 +629,7 @@ impl Ores {
     pub fn with_params(seed: u64, shape: WorldShape, params: Params) -> Self {
         Self {
             seed,
+            shape,
             size: (shape.size_x(), shape.size_z()),
             params,
         }
@@ -362,6 +645,10 @@ impl Ores {
             Kind::BogIron => &self.params.bog_iron,
             Kind::Potash => &self.params.potash,
             Kind::Clinker => &self.params.clinker,
+            Kind::Porphyry => &self.params.porphyry,
+            Kind::Skarn => &self.params.skarn,
+            Kind::Greisen => &self.params.greisen,
+            Kind::Epithermal => &self.params.epithermal,
         }
     }
 
@@ -379,9 +666,16 @@ impl Ores {
     /// The deposits of every type whose bodies could reach the box of
     /// blocks `x0..x1`, `z0..z1` (any lap), in its frame.
     pub fn near(&self, g: &Generator, x0: i64, z0: i64, x1: i64, z1: i64) -> Vec<Deposit> {
+        let plutons = self.plutons_in(g, x0, z0, x1, z1);
         Kind::ALL
             .iter()
-            .flat_map(|&k| self.near_of(g, k, x0, z0, x1, z1))
+            .flat_map(|&k| {
+                if k.on_plutons() {
+                    self.near_plutons(g, k, &plutons, (x0, z0, x1, z1))
+                } else {
+                    self.near_of(g, k, x0, z0, x1, z1)
+                }
+            })
             .collect()
     }
 
@@ -395,6 +689,10 @@ impl Ores {
         x1: i64,
         z1: i64,
     ) -> Vec<Deposit> {
+        if kind.on_plutons() {
+            let plutons = self.plutons_in(g, x0, z0, x1, z1);
+            return self.near_plutons(g, kind, &plutons, (x0, z0, x1, z1));
+        }
         let l = *self.lattice(kind);
         let (cw, ch) = (
             self.size.0 as f64 / (self.size.0 / l.cell).max(1) as f64,
@@ -439,10 +737,231 @@ impl Ores {
                     grade: l.grade * (0.7 + 0.6 * self.h(kind, i, j, 4)),
                     id,
                     flow: fl + (self.h(kind, i, j, 5) * (fh - fl + 1) as f64) as i64,
+                    pluton: None,
+                    strike: (1.0, 0.0),
+                    spacing: 0.0,
+                    thick: 0.0,
+                    veins: 0,
                 });
             }
         }
         out
+    }
+
+    /// The plutons whose cells lie round the box, each once, with its
+    /// centre in the box's frame.
+    fn plutons_in(
+        &self,
+        g: &Generator,
+        x0: i64,
+        z0: i64,
+        x1: i64,
+        z1: i64,
+    ) -> Vec<(geology::Pluton, f64, f64)> {
+        // Each call reads the 3×3 cells of 2 048 round its point.
+        let step = 2_048;
+        let (cx, cz) = ((x0 + x1) / 2, (z0 + z1) / 2);
+        let mut seen = Vec::new();
+        let mut out = Vec::new();
+        // A box narrower than a cell is read from its middle alone.
+        let points = |a0: i64, a1: i64| -> Vec<i64> {
+            if a1 - a0 <= step {
+                vec![(a0 + a1) / 2]
+            } else {
+                (a0..=a1).step_by(step as usize).chain([a1]).collect()
+            }
+        };
+        for z in points(z0, z1) {
+            for x in points(x0, x1) {
+                for p in g.geology().plutons_near(g.elevation(), x, z) {
+                    if seen.contains(&(p.x, p.z)) {
+                        continue;
+                    }
+                    seen.push((p.x, p.z));
+                    let fx = (cx + self.shape.delta_x(cx, p.x)) as f64;
+                    let fz = (cz + self.shape.delta_z(cz, p.z)) as f64;
+                    out.push((p, fx, fz));
+                }
+            }
+        }
+        out
+    }
+
+    /// The deposits round intrusions that could reach the box (task 2):
+    /// each from a pluton of its kind, in its setting, kept by its share.
+    fn near_plutons(
+        &self,
+        g: &Generator,
+        kind: Kind,
+        plutons: &[(geology::Pluton, f64, f64)],
+        (x0, z0, x1, z1): (i64, i64, i64, i64),
+    ) -> Vec<Deposit> {
+        let l = *self.lattice(kind);
+        let mut out = Vec::new();
+        for &(p, fx, fz) in plutons {
+            // The pluton's own hash, the same on every lap.
+            let id =
+                mix64(self.seed ^ kind.salt() ^ ((p.x as u64) << 24) ^ (p.z as u64).rotate_left(7));
+            let u = |n: u64| {
+                (mix64(id ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 11) as f64
+                    / (1u64 << 53) as f64
+            };
+            if u(0) >= l.share {
+                continue;
+            }
+            let stock = Stock {
+                x: fx,
+                z: fz,
+                dir: (p.dir.0 as f64, p.dir.1 as f64),
+                aspect: p.aspect as f64,
+                radius: p.radius as f64,
+                top: p.top as f64,
+                dome: p.dome as f64,
+                rock: p.rock,
+            };
+            let rad = l.radius.0 + (l.radius.1 - l.radius.0) * u(3);
+            // Where on the pluton: a porphyry and greisen on its roof's
+            // crest; a skarn at its shoulder, where the roof turns down;
+            // epithermal veins anywhere over it.
+            let (x, z) = match kind {
+                Kind::Skarn => {
+                    let a = u(1) * std::f64::consts::TAU;
+                    let t = 0.55 + 0.3 * u(2);
+                    (
+                        fx + a.cos() * stock.radius * t,
+                        fz + a.sin() * stock.radius * t,
+                    )
+                }
+                Kind::Epithermal => {
+                    let a = u(1) * std::f64::consts::TAU;
+                    let t = 0.5 * u(2);
+                    (
+                        fx + a.cos() * stock.radius * t,
+                        fz + a.sin() * stock.radius * t,
+                    )
+                }
+                _ => (fx, fz),
+            };
+            // The body's own reach; a porphyry's green ring is wider than
+            // its core.
+            let r_out = if kind == Kind::Porphyry {
+                rad / self.params.porphyry_core
+            } else {
+                rad
+            };
+            let (nx, nz) = (x.clamp(x0 as f64, x1 as f64), z.clamp(z0 as f64, z1 as f64));
+            if (nx - x).powi(2) + (nz - z).powi(2) > r_out * r_out {
+                continue;
+            }
+            if !self.pluton_setting(g, kind, &p, &stock, x, z) {
+                continue;
+            }
+            let a = u(5) * std::f64::consts::PI;
+            out.push(Deposit {
+                kind,
+                x,
+                z,
+                r: r_out,
+                grade: l.grade * (0.7 + 0.6 * u(4)),
+                id,
+                flow: 0,
+                pluton: Some(stock),
+                strike: (a.cos(), a.sin()),
+                spacing: match kind {
+                    Kind::Greisen => 7.0 + 6.0 * u(6),
+                    _ => 14.0 + 24.0 * u(6),
+                },
+                thick: match kind {
+                    Kind::Greisen => 0.6 + 0.6 * u(7),
+                    _ => 0.6 + 0.9 * u(7),
+                },
+                veins: match kind {
+                    Kind::Epithermal => 3 + (u(8) * 5.0) as i64,
+                    _ => 0,
+                },
+            });
+        }
+        out
+    }
+
+    /// Whether a pluton holds a deposit of a type (ADR-0032 §2): its rock
+    /// and province, and how near the ground its roof stands.
+    fn pluton_setting(
+        &self,
+        g: &Generator,
+        kind: Kind,
+        p: &geology::Pluton,
+        stock: &Stock,
+        x: f64,
+        z: f64,
+    ) -> bool {
+        let (xi, zi) = (x as i64, z as i64);
+        let h = g.surface_height(xi, zi) as f64;
+        if h <= SEA_LEVEL_BLOCKS as f64 {
+            return false;
+        }
+        let province = g.province(stock.x as i64, stock.z as i64);
+        let arc = matches!(province, Province::ContinentalArc | Province::IslandArc);
+        match kind {
+            // An arc's stock, its roof within reach of the ground: the
+            // shell must be in the rock a column holds.
+            Kind::Porphyry => {
+                arc && matches!(p.rock, r::GRANODIORITE | r::DIORITE)
+                    && stock.top <= h + 20.0
+                    && stock.top >= h - 250.0
+                    && contact(
+                        &g.geology().strata(g.elevation(), xi, zi),
+                        p.rock,
+                        h as i64 - 400,
+                        h as i64,
+                    )
+                    .is_some()
+            }
+            // Over the shoulder of a felsic pluton, under carbonate: marble
+            // or limestone within reach over its roof there.
+            Kind::Skarn => {
+                if !matches!(p.rock, r::GRANITE | r::GRANODIORITE | r::DIORITE) {
+                    return false;
+                }
+                // The contact as the column has it: M17 cuts only rock
+                // older than the pluton, so younger cover lies on it
+                // unbaked, or the pluton is not here at all.
+                let strata = g.geology().strata(g.elevation(), xi, zi);
+                let Some(r0) = contact(&strata, p.rock, h as i64 - 400, h as i64) else {
+                    return false;
+                };
+                (r0 + 1..=r0 + self.params.skarn_reach).any(|y| {
+                    matches!(
+                        strata.rock(y),
+                        r::MARBLE | r::LIMESTONE | r::FOSSIL_LIMESTONE | r::DOLOSTONE
+                    )
+                })
+            }
+            // A collision belt's granite, worn to its roof.
+            Kind::Greisen => {
+                p.rock == r::GRANITE
+                    && matches!(
+                        province,
+                        Province::OrogenCore | Province::OldOrogen | Province::FoldThrustBelt
+                    )
+                    && stock.top <= h + 25.0
+                    && stock.top >= h - 300.0
+                    && contact(
+                        &g.geology().strata(g.elevation(), xi, zi),
+                        p.rock,
+                        h as i64 - 400,
+                        h as i64,
+                    )
+                    .is_some()
+            }
+            // Over an arc's or a hotspot's intrusion still buried: the
+            // veins near the old surface, above it.
+            Kind::Epithermal => {
+                let hot = arc || matches!(province, Province::HotspotChain | Province::FloodBasalt);
+                hot && stock.top < h - 100.0
+            }
+            _ => false,
+        }
     }
 
     /// Whether a type's system can run at a site (ADR-0032 §2): judged
@@ -480,6 +999,7 @@ impl Ores {
                 });
                 salt
             }
+            Kind::Porphyry | Kind::Skarn | Kind::Greisen | Kind::Epithermal => false,
             Kind::Clinker => {
                 let h = g.surface_height(x, z);
                 if h <= SEA_LEVEL_BLOCKS {
@@ -513,6 +1033,10 @@ mod tests {
             Kind::BogIron => (43_286, 1_051),
             Kind::Potash => (33_721, 1_311),
             Kind::Clinker => (34_609, 3_528),
+            Kind::Porphyry => (31_881, 1_394),
+            Kind::Skarn => (29_262, 12_956),
+            Kind::Greisen => (38_367, 3_062),
+            Kind::Epithermal => (29_043, 13_406),
         };
         let found = g
             .ores
@@ -530,6 +1054,16 @@ mod tests {
             Kind::BogIron => &[r::LIMONITE],
             Kind::Potash => &[r::SYLVITE],
             Kind::Clinker => &[r::CLINKER],
+            Kind::Porphyry => &[
+                r::CHALCOPYRITE,
+                r::MOLYBDENITE,
+                r::ARGILLIC_ROCK,
+                r::PROPYLITIC_ROCK,
+                r::GOSSAN,
+            ],
+            Kind::Skarn => &[r::MAGNETITE, r::CHALCOPYRITE],
+            Kind::Greisen => &[r::CASSITERITE, r::WOLFRAMITE, r::QUARTZ_VEIN],
+            Kind::Epithermal => &[r::GOLD_QUARTZ, r::QUARTZ_VEIN],
         }
     }
 
@@ -598,6 +1132,51 @@ mod tests {
                                 .any(|k| matches!(strata.rock(y - k), r::COAL | r::FOSSIL_COAL)),
                             "({x}, {y}, {z})"
                         ),
+                        // Round intrusions: the pluton of the right kind
+                        // in the right province.
+                        _ => {
+                            let st = d.pluton.expect("a stock");
+                            let prov = g.province(st.x as i64, st.z as i64);
+                            let arc =
+                                matches!(prov, Province::ContinentalArc | Province::IslandArc);
+                            match kind {
+                                Kind::Porphyry => {
+                                    assert!(arc, "{prov:?}");
+                                    assert!(matches!(st.rock, r::GRANODIORITE | r::DIORITE));
+                                }
+                                Kind::Skarn => {
+                                    assert!(matches!(
+                                        strata.rock(y),
+                                        r::MARBLE
+                                            | r::LIMESTONE
+                                            | r::FOSSIL_LIMESTONE
+                                            | r::DOLOSTONE
+                                            | r::STROMATOLITE
+                                    ));
+                                    assert!(
+                                        (1..=p.skarn_reach)
+                                            .any(|k| matches!(strata.rock(y - k), r if r == st.rock || r == r::PEGMATITE)),
+                                        "({x}, {y}, {z})"
+                                    );
+                                }
+                                Kind::Greisen => {
+                                    assert_eq!(st.rock, r::GRANITE);
+                                    assert!(matches!(
+                                        prov,
+                                        Province::OrogenCore
+                                            | Province::OldOrogen
+                                            | Province::FoldThrustBelt
+                                    ));
+                                }
+                                _ => assert!(
+                                    arc || matches!(
+                                        prov,
+                                        Province::HotspotChain | Province::FloodBasalt
+                                    ),
+                                    "{prov:?}"
+                                ),
+                            }
+                        }
                     }
                     if ore % 23 == 1 {
                         assert_eq!(g.block_at(x, y, z), b, "({x}, {y}, {z})");
@@ -620,7 +1199,12 @@ mod tests {
     fn indicators_at_the_ground_are_the_lods_top() {
         let g = Generator::new(0x7e22ac0de, WorldShape::DEFAULT);
         let mut shown = 0;
-        for kind in [Kind::BogIron, Kind::NativeCopper] {
+        for kind in [
+            Kind::BogIron,
+            Kind::NativeCopper,
+            Kind::Porphyry,
+            Kind::Epithermal,
+        ] {
             let d = one_of(&g, kind);
             let (ox, oz) = (((d.x as i64) >> 5) << 5, ((d.z as i64) >> 5) << 5);
             for (dx, dz) in [(-32, 0), (0, 0), (32, 0), (0, 32)] {

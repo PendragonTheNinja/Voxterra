@@ -703,7 +703,10 @@ pub enum DrainageSource {
 ///   43 — M20 task 1: ore (ADR-0032): native copper in old basalt flow
 ///   tops with malachite where they meet the air, bog iron in wetlands,
 ///   potash at the tops of salt beds, clinker over burnt coal seams.
-pub const GENERATOR_VERSION: u32 = 43;
+///   44 — M20 task 2: deposits round intrusions — porphyry copper with
+///   its altered rings and gossan, skarn at limestone contacts, tin and
+///   tungsten greisen in collision granites, epithermal gold veins.
+pub const GENERATOR_VERSION: u32 = 44;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -5726,6 +5729,10 @@ mod tests {
             (ore::Kind::BogIron, 43_286, 1_051),
             (ore::Kind::Potash, 33_721, 1_311),
             (ore::Kind::Clinker, 34_609, 3_528),
+            (ore::Kind::Porphyry, 31_881, 1_394),
+            (ore::Kind::Skarn, 29_262, 12_956),
+            (ore::Kind::Greisen, 38_367, 3_062),
+            (ore::Kind::Epithermal, 29_043, 13_406),
         ] {
             let near = g
                 .ores
@@ -5822,7 +5829,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (43, 0x3c59_bb3b_ba31_82b8);
+        const PINNED: (u32, u64) = (44, 0x7a3c_4c25_a814_4f1d);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),
