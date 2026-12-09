@@ -341,8 +341,9 @@ After M18 the world is solid below its surface:
   says "lava tube".
 - **Not built: tubes in flood basalts.** Criterion 4 allows them and the
   spec's *What it builds* names them; a flood-basalt province's plains
-  have no summit to flow from, and need a lattice of their own. Left for
-  task 6 or later.
+  have no summit to flow from, and need a lattice of their own. **Owner,
+  2026-12-09: left out.** The world's flood basalts are old (Rhexian)
+  and mostly buried, and tubes that old are collapsed or filled on Earth.
 - Two first versions, caught on the cave map: tubes turned about the
   summit rather than along their own heading, so each turn at a
   kilometre out jumped a hundred blocks sideways (zigzags); and tubes ran

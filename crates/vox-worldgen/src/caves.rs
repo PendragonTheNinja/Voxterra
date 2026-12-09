@@ -82,14 +82,9 @@ const SHARES: [f64; LEVELS - 1] = [0.25, 0.5, 0.75];
 /// floors are a block under it ([`Caves::passage`]), so they carry a
 /// stream a block or two deep and their roofs are dry.
 const LEVEL0_LIFT: f64 = 0.0;
-/// Of the cells where the rock is soluble and wet, the share holding a
-/// node at each level.
-const KEEP: f64 = 0.5;
 /// How wet (rain over Köppen's aridity threshold) a site must be for
 /// caves, from nothing to the full share of nodes.
 const WET: (f32, f32) = (0.6, 1.6);
-/// The least rock over a node, blocks.
-const MIN_COVER: f64 = 12.0;
 /// A cell's passages to its neighbours: offset, and the share of them
 /// built where both nodes exist. A cell owns those toward higher `i`
 /// (and the straight one toward higher `j`), so each is built once.
@@ -106,35 +101,24 @@ const WOBBLE: f64 = 0.22;
 /// A chamber's half-width, blocks, and its half-height as a share.
 const CHAMBER: (f64, f64) = (8.0, 26.0);
 const CHAMBER_FLAT: f64 = 0.35;
-/// The share of cells whose highest node is joined by a shaft to a doline
-/// above it, and a shaft's radius.
-const SHAFT_SHARE: f64 = 0.5;
+/// A shaft's radius (how many there are is [`Params::shaft_share`]).
 const SHAFT_RADIUS: (f64, f64) = (1.3, 2.6);
-/// Karst springs (task 3): the share of the present level's nodes whose
-/// water comes out by a passage of their own to the river, lake or sea
-/// that sets their base level, if it is within this reach, blocks; and
-/// the passage's half-width.
-const SPRING_SHARE: f64 = 0.5;
+/// Karst springs (task 3): how far a node's own passage may reach to the
+/// river, lake or sea that sets its base level, blocks, and the passage's
+/// half-width.
 const SPRING_REACH: f64 = 320.0;
 const SPRING_RADIUS: (f64, f64) = (1.5, 3.0);
-/// Lava tubes (task 4): how many a basalt shield's flanks hold, where
-/// they start and end (shares of its radius), their half-width, the rock
+/// Lava tubes (task 4): where on a shield's flanks they start and end (shares of its radius), their half-width, the rock
 /// over their roofs, and how far each segment of one turns, radians.
-const TUBES: (u64, u64) = (2, 5);
 const TUBE_START: f64 = 0.06;
 const TUBE_END: (f64, f64) = (0.4, 0.8);
 const TUBE_RADIUS: (f64, f64) = (1.5, 4.5);
 const TUBE_COVER: (f64, f64) = (1.0, 8.0);
 const TUBE_SEGMENTS: usize = 24;
 const TUBE_TURN: f64 = 0.35;
-/// The share of a tube's nodes where its roof has fallen in.
-const TUBE_SKYLIGHT: f64 = 0.2;
-/// Rock shelters (task 5): a lattice of candidate sites, the share that
-/// hold one, the least rise of a riser over 5 blocks, and a shelter's
+/// Rock shelters (task 5): a lattice of candidate sites, and a shelter's
 /// depth into the hill, height and length along the cliff.
 const SHELTER_CELL: i64 = 40;
-const SHELTER_SHARE: f64 = 1.0;
-const SHELTER_RISE: i64 = 6;
 const SHELTER_DEPTH: f64 = 3.0;
 const SHELTER_HEIGHT: (f64, f64) = (1.5, 2.5);
 const SHELTER_LENGTH: (f64, f64) = (8.0, 22.0);
@@ -219,6 +203,47 @@ struct Cell {
     levels: [Option<f64>; LEVELS],
 }
 
+/// The tunables (ADR-0031 §5): how much of each kind of cave a world
+/// holds. Every world uses [`Params::default`] until world options are
+/// saved with the world (`docs/geology.md` §3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Params {
+    /// Of the cells where the rock is soluble and wet, the share holding a
+    /// node at each level.
+    pub keep: f64,
+    /// The least rock over a solution cave's node, blocks.
+    pub min_cover: f64,
+    /// The share of cells whose highest node is joined by a shaft to a
+    /// doline above it.
+    pub shaft_share: f64,
+    /// The share of the present level's nodes whose water comes out by a
+    /// passage of its own to its base level: a karst spring.
+    pub spring_share: f64,
+    /// How many lava tubes a basalt shield's flanks hold, least and most,
+    /// and the share of a tube's nodes where its roof has fallen in.
+    pub tubes: (u64, u64),
+    pub tube_skylight: f64,
+    /// The share of rock-shelter sites that hold one, and the least rise
+    /// of a riser over 5 blocks for one.
+    pub shelter_share: f64,
+    pub shelter_rise: i64,
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Self {
+            keep: 0.5,
+            min_cover: 12.0,
+            shaft_share: 0.5,
+            spring_share: 0.5,
+            tubes: (2, 5),
+            tube_skylight: 0.2,
+            shelter_share: 1.0,
+            shelter_rise: 6,
+        }
+    }
+}
+
 /// The cave lattice of one world.
 #[derive(Clone, Copy, Debug)]
 pub struct Caves {
@@ -228,10 +253,15 @@ pub struct Caves {
     cw: f64,
     ch: f64,
     size: (i64, i64),
+    params: Params,
 }
 
 impl Caves {
     pub fn new(seed: u64, shape: WorldShape) -> Self {
+        Self::with_params(seed, shape, Params::default())
+    }
+
+    pub fn with_params(seed: u64, shape: WorldShape, params: Params) -> Self {
         let nx = shape.cells_around_x(CELL) as i64;
         let nz = shape.cells_around_z(CELL) as i64;
         Self {
@@ -241,6 +271,7 @@ impl Caves {
             cw: shape.size_x() as f64 / nx as f64,
             ch: shape.size_z() as f64 / nz as f64,
             size: (shape.size_x(), shape.size_z()),
+            params,
         }
     }
 
@@ -281,7 +312,8 @@ impl Caves {
                 (k >> 11) as f64 / (1u64 << 53) as f64
             };
             let radius = f64::from(v.radius);
-            let count = TUBES.0 + (hv(0, 0) * (TUBES.1 - TUBES.0 + 1) as f64) as u64;
+            let tubes = self.params.tubes;
+            let count = tubes.0 + (hv(0, 0) * (tubes.1 - tubes.0 + 1) as f64) as u64;
             for t in 1..=count {
                 let d0 = f64::from(v.crater).max(radius * TUBE_START) + 8.0;
                 let d1 = radius * (TUBE_END.0 + (TUBE_END.1 - TUBE_END.0) * hv(t, 1));
@@ -329,7 +361,7 @@ impl Caves {
                     let cover = TUBE_COVER.0 + (TUBE_COVER.1 - TUBE_COVER.0) * hv(t, 40 + k as u64);
                     nodes.push([x, ground as f64 - cover - rv, z]);
                     // A skylight: the roof fallen in over the tube.
-                    if k > 0 && hv(t, 80 + k as u64) < TUBE_SKYLIGHT {
+                    if k > 0 && hv(t, 80 + k as u64) < self.params.tube_skylight {
                         let r = rh.min(2.5);
                         shapes.push(Shape {
                             a: [x, ground as f64 - cover - rv, z],
@@ -407,7 +439,7 @@ impl Caves {
         for (i, j, x, z) in self.sites(
             SHELTER_CELL,
             SALT ^ 0x5E1,
-            SHELTER_SHARE,
+            self.params.shelter_share,
             reach,
             (x0, z0, x1, z1),
         ) {
@@ -427,7 +459,7 @@ impl Caves {
                 })
                 .max_by_key(|&(rise, _)| rise)
                 .expect("eight");
-            if rise < SHELTER_RISE {
+            if rise < self.params.shelter_rise {
                 continue;
             }
             // The contact in the riser: a caprock on a bed at least twice as
@@ -522,8 +554,8 @@ impl Caves {
             } else {
                 table + SHARES[k - 1] * (ground - table)
             };
-            if self.h(i, j, 10 + k as u64) < KEEP * wet
-                && y <= ground - MIN_COVER
+            if self.h(i, j, 10 + k as u64) < self.params.keep * wet
+                && y <= ground - self.params.min_cover
                 && soluble(units.at(y.round() as i64).rock)
             {
                 cell.levels[k] = Some(y);
@@ -631,7 +663,7 @@ impl Caves {
                 // A shaft from the highest node up to a doline nearby.
                 let top = (0..LEVELS).rev().find_map(|k| c.levels[k].map(|y| (k, y)));
                 if let Some((k, y)) = top
-                    && self.h(i, j, 60) < SHAFT_SHARE
+                    && self.h(i, j, 60) < self.params.shaft_share
                 {
                     shapes.extend(self.shaft(g, i, j, c, k, y).into_iter().filter(near));
                 }
@@ -644,7 +676,7 @@ impl Caves {
         let ring = (SPRING_REACH / self.cw.min(self.ch)).ceil() as i64 + 1;
         for j in j_lo + 1 - ring..j_hi + ring {
             for i in i_lo + 1 - ring..i_hi + ring {
-                if self.h(i, j, 70) >= SPRING_SHARE {
+                if self.h(i, j, 70) >= self.params.spring_share {
                     continue;
                 }
                 let (x, z) = self.column(i, j);

@@ -1779,6 +1779,143 @@ mod tests {
         }
     }
 
+    /// Caves (milestone 19) obey the lighting rules: a passage of the
+    /// seed's own caves under a mountain, with no opening within 24 blocks
+    /// and the ground hundreds of blocks up in chunks that are not
+    /// resident, is dark whatever order its chunks arrive in (the M05
+    /// sealed-cave recipe, with a real cave in place of a dug one, as in
+    /// `a_deep_shaft_stays_dark_whatever_arrives_first`); and a rock
+    /// shelter, open at its face, takes daylight in through it.
+    #[test]
+    fn caves_are_dark_unless_open_whatever_arrives_first() {
+        use vox_worldgen::caves::Part;
+        let g = generator();
+        let caves = g.caves();
+        // Karst under mountains, and layered country, in the test world
+        // (from a survey).
+        let windows = [
+            (10_240, 16_384),
+            (10_240, 18_432),
+            (8_192, 18_432),
+            (4_096, 24_576),
+            (2_048, 26_624),
+        ];
+        let air = |p: WorldPos| g.block_at(p.x, p.y, p.z) == BlockId::AIR;
+        let centre = |a: [f64; 3], b: [f64; 3]| {
+            WorldPos::new(
+                ((a[0] + b[0]) / 2.0).floor() as i64,
+                ((a[1] + b[1]) / 2.0).floor() as i64,
+                ((a[2] + b[2]) / 2.0).floor() as i64,
+            )
+        };
+        // Its roof under the ground along its whole axis.
+        let buried = |s: &vox_worldgen::caves::Shape| {
+            (0..=10).all(|k| {
+                let t = k as f64 / 10.0;
+                let p: [f64; 3] = core::array::from_fn(|i| s.a[i] + (s.b[i] - s.a[i]) * t);
+                g.surface_height(p[0].floor() as i64, p[2].floor() as i64) as f64
+                    >= p[1] + s.rv + 3.0
+            })
+        };
+        let near = |s: &vox_worldgen::caves::Shape, q: WorldPos, d: f64| {
+            let (lo, hi) = s.bounds();
+            let c = [q.x as f64 + 0.5, q.y as f64 + 0.5, q.z as f64 + 0.5];
+            (0..3).all(|k| c[k] >= lo[k] - d && c[k] <= hi[k] + d)
+        };
+        let mut sealed = None;
+        let mut shelter = None;
+        for (x0, z0) in windows {
+            let (x1, z1) = (x0 + 2_048, z0 + 2_048);
+            let shapes = caves.shapes_near(&g, x0, z0, x1, z1);
+            let shelters = caves.shelters_near(&g, x0, z0, x1, z1);
+            if sealed.is_none() {
+                sealed = shapes
+                    .iter()
+                    .filter(|s| s.part == Part::Passage)
+                    .map(|s| centre(s.a, s.b))
+                    .find(|&q| {
+                        air(q)
+                            && g.surface_height(q.x, q.z) - q.y >= 256
+                            && shapes.iter().filter(|s| near(s, q, 24.0)).all(|s| {
+                                matches!(s.part, Part::Passage | Part::Chamber) && buried(s)
+                            })
+                            && !shelters.iter().any(|s| near(s, q, 24.0))
+                            && !caves
+                                .tubes_near(&g, q.x - 24, q.z - 24, q.x + 24, q.z + 24)
+                                .iter()
+                                .any(|s| near(s, q, 24.0))
+                    });
+            }
+            if shelter.is_none() {
+                // Two blocks into the hill from the middle of its face,
+                // under the overhang.
+                shelter = shelters.iter().find_map(|s| {
+                    let m = centre(s.a, s.b);
+                    let (dx, dz) = (s.b[0] - s.a[0], s.b[2] - s.a[2]);
+                    let l = (dx * dx + dz * dz).sqrt();
+                    [1.0, -1.0].into_iter().find_map(|side: f64| {
+                        let p = WorldPos::new(
+                            m.x + (side * -dz / l * 2.0).round() as i64,
+                            m.y,
+                            m.z + (side * dx / l * 2.0).round() as i64,
+                        );
+                        (air(p) && g.surface_height(p.x, p.z) > p.y + 1).then_some(p)
+                    })
+                });
+            }
+        }
+        let sealed = sealed.expect("a sealed passage in the test world");
+        let shelter = shelter.expect("a rock shelter in the test world");
+
+        let orders = [
+            ("prompt", Delivery::Prompt),
+            ("bottom-up", Delivery::BottomUp),
+            ("top-down", Delivery::TopDown),
+            ("late", Delivery::Late(7)),
+        ];
+        for (name, delivery) in orders {
+            let mut rig = Rig::new(&format!("cave-{name}"));
+            let camera = sealed.chunk();
+            rig.settle(camera, delivery);
+            rig.assert_consistent(camera);
+            for dy in -2..=2 {
+                for dz in -4..=4 {
+                    for dx in -4..=4 {
+                        let p = WorldPos::new(sealed.x + dx, sealed.y + dy, sealed.z + dz);
+                        if air(p) {
+                            assert_eq!(
+                                rig.sky_at(p),
+                                0,
+                                "{name}: daylight in a sealed cave at {p:?}"
+                            );
+                        }
+                    }
+                }
+            }
+            // The camera's chunks and the ground's really are apart.
+            let layers: Vec<i64> = rig
+                .positions()
+                .iter()
+                .filter(|p| p.x == camera.x && p.z == camera.z)
+                .map(|p| p.y)
+                .collect();
+            let top = camera.y + CAMERA_WINDOW_LAYERS + 1;
+            assert!(
+                !layers.contains(&(top + 1)) && layers.iter().any(|&y| y > top + 1),
+                "{name}: expected unloaded rock above the cave, got layers {layers:?}"
+            );
+            let mut rig = Rig::new(&format!("shelter-{name}"));
+            let camera = shelter.chunk();
+            rig.settle(camera, delivery);
+            rig.assert_consistent(camera);
+            let sky = rig.sky_at(shelter);
+            assert!(
+                sky >= 10,
+                "{name}: a rock shelter at {shelter:?} has sky {sky}"
+            );
+        }
+    }
+
     /// A block placed high above the ground shades the ground under it, and
     /// taking it away gives the daylight back — at once, and still after the
     /// player has come down and the chunks that held it have unloaded.

@@ -955,6 +955,11 @@ impl Generator {
         Some(if wy <= t { blocks::WATER } else { blocks::AIR })
     }
 
+    /// The world's cave lattice (milestone 19), for tools and tests.
+    pub fn caves(&self) -> &caves::Caves {
+        &self.caves
+    }
+
     /// The cave a block is in, as generated: its part and level (the
     /// readout's, milestone 19). The seed's caves, not edits.
     pub fn cave_at(&self, wx: i64, wy: i64, wz: i64) -> Option<(caves::Part, u8)> {
