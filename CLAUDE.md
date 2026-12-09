@@ -359,9 +359,10 @@ belongs in the milestone's retrospective.*
   (budget ~15%), the place to win it back being the column's strata.
   Milestone 19, *Caves and Groundwater*
   (`docs/milestones/19-caves-and-groundwater.md`, ADR-0031 proposed), is
-  **built** (2026-12-09, v37–v41: the water table, solution caves,
+  **built** (2026-12-09, v37–v42: the water table, solution caves,
   springs, lava tubes, rock shelters, and task 6's wrap-up; its
-  retrospective draft has the walk's sites). Sea caves wait for cliffed
+  retrospective draft has the walk's sites; v42 lets thin chamber roofs
+  fall in, at the owner's word). Sea caves wait for cliffed
   coasts and flood-basalt tubes are left out (owner, 2026-12-09). Chunk
   generation +7% and world creation +6% over M18's.
 - **Open decision records:** ADR-0022 (relight and mesh off the frame) is

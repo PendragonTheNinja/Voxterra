@@ -467,7 +467,8 @@ and `every_landform_in_every_world` pass (1 398 s, release).
    `rock_shelters_lie_under_caprock`. A shelter's caprock is relative
    (a bed at least twice as erodible under it), as ADR-0030's is, not an
    absolute "resistant bed". No chamber breakdown into the bed above is
-   built. **Met for what is built.**
+   built in task 6; version 42 adds it (a chamber's fallen roof cuts
+  any rock, as the criterion allows). **Met.**
 5. **Caves are systems:** passages lie on the levels by construction
    (the present table and three former ones); level 0's nodes drain by
    spring passages to their base level; water only at or under the
@@ -492,7 +493,7 @@ and `every_landform_in_every_world` pass (1 398 s, release).
    (`caves_are_dark_unless_open_whatever_arrives_first`). **Met.**
 9. **Sound and fast:** `caves_are_the_same_however_a_chunk_is_reached`
    (a chunk alone, with its neighbours, and `block_at` agree);
-   `GENERATOR_VERSION` 36 → 41, one a task, each pinned. Chunk
+   `GENERATOR_VERSION` 36 → 42, one a task (and the follow-up), each pinned. Chunk
    generation +7%, world creation +6%, the LOD +0–3% against M18
    (*Task 6*). `--bench` is the owner's. **Met but for the bench.**
 10. **The owner's walk:** to come.
@@ -537,11 +538,38 @@ level. Heights are block y.
   pavement. Dolines decide them; more shafts means more dolines, or
   shafts that open without one (a pothole in bare rock), which is a
   choice to make on the walk.
-- **No breakdown** over chambers, and **no decoration** (stalactites
-  wait for block shapes). Breakdown matters more than it sounds: a
-  chamber (16–52 across) is wider than its node's 12 blocks of cover, so
-  some have roofs 2 blocks thick (the gallery's shaft section). Either
-  the cover rule should count a chamber's height, or a thin roof should
-  fall in as a collapse doline, which is what Earth does.
+- **No decoration** (stalactites wait for block shapes). Thin chamber
+  roofs now fall in (*Follow-up*, version 42).
 - **The test windows are the default world's**; the cave map over other
   seeds is a look worth taking before the walk closes it.
+
+## Follow-up: thin roofs fall in (2026-12-09, `GENERATOR_VERSION` 42)
+
+At the owner's word (2026-12-09), after the shaft section showed a
+chamber under 2 blocks of roof: a chamber is 16–52 across and its node
+keeps only 12 blocks of cover, so a big one can eat nearly all of it.
+On Earth that roof falls in.
+
+- **A chamber under less than 6 blocks of roof has fallen in**
+  (`Caves::collapse`): a vertical throat of 0.8 of its radius (at most
+  12) from the chamber up through every bed and the soil to the sky, so
+  an overhanging rim is left as a cenote's is; it is a collapse doline,
+  and a cenote where the chamber floods under the water table. The
+  fallen rock is a **breakdown** heap on the chamber's floor, 0.75 of
+  its radius across and 0.7 of its half-height high, which no shape
+  carves (`caves::carved`, used by the chunks, `block_at` and
+  `cross_section`).
+- A collapse cuts any rock, as criterion 4 allows; every other cave
+  still cuts only its own.
+- Default world, the karst window of task 2: 1 of 33 chambers has
+  fallen in. Test: `thin_roofs_fall_in` (every chamber keeps 6 blocks
+  of roof or is open from its middle to the sky with breakdown on its
+  floor; it failed on version 41). The soluble-rock test allows a
+  collapse's throat; the LOD test counts it among the entrances. The
+  fingerprint hashes one.
+- The readout says "solution cave: collapse doline"; `cave_map` draws
+  it white with the shafts.
+- **The LOD**: a throat is up to 24 across, larger than a shaft but
+  still a few pixels where the LOD draws it; the LOD keeps the ground
+  over it (ADR-0031 §7), as for every entrance.
+

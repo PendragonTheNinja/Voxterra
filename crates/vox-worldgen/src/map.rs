@@ -2033,6 +2033,8 @@ mod geology_map {
                 (Part::Spring, _) => [0, 235, 235],
                 (Part::LavaTube, _) => [160, 0, 0],
                 (Part::RockShelter, _) => [255, 230, 0],
+                (Part::Collapse, _) => [255, 255, 255],
+                (Part::Breakdown, _) => [120, 110, 100],
                 (_, 0) => [40, 120, 255],
                 (_, 1) => [40, 200, 80],
                 (_, 2) => [250, 180, 30],
@@ -2334,9 +2336,8 @@ mod geology_map {
                 let y = hi as f64 - (row as f64 + 0.5) * per_row;
                 let wy = y.floor() as i64;
                 let rock = units.at(wy).rock;
-                let cave = here.iter().any(|s| {
-                    s.contains([px_, wy as f64 + 0.5, pz_]) && crate::caves::carves(s.part, rock)
-                });
+                let cave =
+                    crate::caves::carved(here.iter().copied(), [px_, wy as f64 + 0.5, pz_], rock);
                 let c = if wy > ground[i] {
                     if wy <= SEA_LEVEL_BLOCKS {
                         [60, 100, 170]

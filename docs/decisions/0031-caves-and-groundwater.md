@@ -223,3 +223,14 @@ nothing). No cave carves a hot spring's crust. §7 holds as written: at
 stride 1 the LOD's heights are the ground's over every kind of entrance,
 and full resolution differs from them at 1.2% of the columns there, all
 entrances. The session's lighting test has a real cave in it.
+
+## As built: follow-up (2026-12-09, version 42), amending §3 and §7
+
+A chamber under less than 6 blocks of roof has fallen in: a throat of
+0.8 of its radius (at most 12) cuts every bed and the soil up to the
+sky, a collapse doline or a cenote, and a breakdown heap that nothing
+carves lies on the chamber's floor. §7's "entrances smaller than the
+LOD's finest cell" is amended to "a few blocks to 24 across": the LOD
+keeps the ground over a collapse as over any entrance, and full
+resolution draws the hole wherever it is near enough to see as one.
+

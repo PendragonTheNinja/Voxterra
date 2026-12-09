@@ -686,7 +686,10 @@ pub enum DrainageSource {
 ///   under its floor (version 40 built most of them upside down, from a
 ///   node above it, carving nothing); caves never carve a hot spring's
 ///   crust.
-pub const GENERATOR_VERSION: u32 = 41;
+///   42 — M19 follow-up: a chamber under less than 6 blocks of roof has
+///   fallen in, a collapse doline (a cenote where it floods) over a heap
+///   of breakdown on its floor.
+pub const GENERATOR_VERSION: u32 = 42;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -948,11 +951,7 @@ impl Generator {
             return None;
         }
         let p = [wx as f64 + 0.5, wy as f64 + 0.5, wz as f64 + 0.5];
-        let rock = strata.rock(wy);
-        if !shapes
-            .iter()
-            .any(|s| s.contains(p) && caves::carves(s.part, rock))
-        {
+        if !caves::carved(shapes.iter().copied(), p, strata.rock(wy)) {
             return None;
         }
         let t = *table.get_or_insert_with(|| self.table_of(wx, wz, &g.0, &g.1));
@@ -4023,7 +4022,11 @@ mod tests {
                         assert!(
                             matches!(
                                 part,
-                                Part::Shaft | Part::Spring | Part::RockShelter | Part::LavaTube
+                                Part::Shaft
+                                    | Part::Spring
+                                    | Part::RockShelter
+                                    | Part::LavaTube
+                                    | Part::Collapse
                             ),
                             "({wx}, {h}, {wz}): a {part:?} opens at the ground"
                         );
@@ -5522,12 +5525,16 @@ mod tests {
             .take(4);
         // And lava tubes on a shield (task 4).
         let tubes = g.caves.tubes_near(&g, 110_000, 7_000, 113_000, 9_500);
-        // And doline shafts (task 6 found most were upside down).
+        // And doline shafts (task 6 found most were upside down), and a
+        // fallen chamber roof.
         let shafts: Vec<caves::Shape> = g
             .caves
             .shapes_near(&g, 145_200, 35_100, 149_200, 39_100)
             .into_iter()
-            .filter(|s| s.part == caves::Part::Shaft && s.a[0] == s.b[0] && s.a[2] == s.b[2])
+            .filter(|s| {
+                (s.part == caves::Part::Shaft && s.a[0] == s.b[0] && s.a[2] == s.b[2])
+                    || s.part == caves::Part::Collapse
+            })
             .collect();
         // And rock shelters under caprock (task 5).
         let shelters = g.caves.shelters_near(&g, 39_000, 15_500, 42_000, 18_500);
@@ -5538,7 +5545,7 @@ mod tests {
             .chain(springs)
             .chain(tubes.iter().step_by(7).take(6))
             .chain(shelters.iter().step_by(5).take(6))
-            .chain(shafts.iter().take(3))
+            .chain(shafts.iter().take(4))
         {
             let c = |k: usize| (shape.a[k].floor() as i64) >> 5;
             let chunk = g.generate_chunk(ChunkPos::new(c(0), c(1), c(2)));
@@ -5627,7 +5634,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (41, 0x6152_e72a_9508_24ff);
+        const PINNED: (u32, u64) = (42, 0x30ae_ac94_8fab_0a85);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

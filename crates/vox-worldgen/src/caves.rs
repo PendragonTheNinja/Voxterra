@@ -33,12 +33,30 @@ use crate::{Generator, climate};
 pub fn carves(part: Part, rock: BlockId) -> bool {
     match part {
         Part::LavaTube => rock == r::BASALT,
+        // The roof fell, whatever it was made of.
+        Part::Collapse => true,
+        Part::Breakdown => false,
         Part::RockShelter => {
             let e = crate::geology::erodibility(rock, 1.0);
             e > crate::drainage::RESISTANT && e < 4.0
         }
         _ => soluble(rock),
     }
+}
+
+/// Whether the block at `p`, of `rock`, is cut by these shapes: inside
+/// one that carves its rock, and in no breakdown heap.
+pub fn carved<'a>(
+    shapes: impl Iterator<Item = &'a Shape> + Clone,
+    p: [f64; 3],
+    rock: BlockId,
+) -> bool {
+    !shapes
+        .clone()
+        .any(|s| s.part == Part::Breakdown && s.contains(p))
+        && shapes
+            .into_iter()
+            .any(|s| s.contains(p) && carves(s.part, rock))
 }
 
 /// The eight directions a site looks along, unit steps.
@@ -101,6 +119,8 @@ const WOBBLE: f64 = 0.22;
 /// A chamber's half-width, blocks, and its half-height as a share.
 const CHAMBER: (f64, f64) = (8.0, 26.0);
 const CHAMBER_FLAT: f64 = 0.35;
+/// The least roof a chamber keeps; under it, the roof has fallen in.
+const ROOF_MIN: f64 = 6.0;
 /// A shaft's radius (how many there are is [`Params::shaft_share`]).
 const SHAFT_RADIUS: (f64, f64) = (1.3, 2.6);
 /// Karst springs (task 3): how far a node's own passage may reach to the
@@ -138,6 +158,13 @@ pub enum Part {
     /// A rock shelter: soft rock worn back under a hard bed in a cliff
     /// (task 5).
     RockShelter,
+    /// A chamber's fallen roof: the throat from the chamber up through
+    /// every bed over it to the sky, a collapse doline (or a cenote,
+    /// where the chamber floods).
+    Collapse,
+    /// The fallen rock heaped on a collapsed chamber's floor: no block in
+    /// it is carved, whatever else would carve it.
+    Breakdown,
 }
 
 impl Part {
@@ -149,6 +176,8 @@ impl Part {
             Part::Spring => "spring passage",
             Part::LavaTube => "lava tube",
             Part::RockShelter => "rock shelter",
+            Part::Collapse => "collapse doline",
+            Part::Breakdown => "breakdown",
         }
     }
 }
@@ -638,6 +667,7 @@ impl Caves {
                         };
                         if near(&s) {
                             shapes.push(s);
+                            shapes.extend(self.collapse(g, &s));
                         }
                     }
                     // A climb to the level above, a narrow canyon.
@@ -767,6 +797,38 @@ impl Caves {
             level: k as u8,
         };
         [part(a, m), part(m, b)]
+    }
+
+    /// A chamber's roof, if it is thinner than [`ROOF_MIN`], has fallen
+    /// in (ADR-0031 §3): a throat from the chamber up through the ground,
+    /// and the fallen rock heaped on its floor under it.
+    fn collapse(&self, g: &Generator, c: &Shape) -> Vec<Shape> {
+        let (x, y, z) = (c.a[0], c.a[1], c.a[2]);
+        let ground = g.surface_height(x.floor() as i64, z.floor() as i64);
+        if ground as f64 - (y + c.rv) >= ROOF_MIN {
+            return Vec::new();
+        }
+        // Most of the roof: an overhanging rim is left, as a cenote has.
+        let r = (c.rh * 0.8).clamp(3.0, 12.0);
+        let floor = y - c.rv;
+        vec![
+            Shape {
+                a: [x, y, z],
+                b: [x, ground as f64 + 2.0, z],
+                rh: r,
+                rv: r,
+                part: Part::Collapse,
+                level: c.level,
+            },
+            Shape {
+                a: [x, floor, z],
+                b: [x, floor, z],
+                rh: c.rh * 0.75,
+                rv: c.rv * 0.7,
+                part: Part::Breakdown,
+                level: c.level,
+            },
+        ]
     }
 
     /// A shaft from the floor of a doline within reach of a cell, if one
@@ -1092,6 +1154,47 @@ mod world_tests {
     /// under a caprock at least half as erodible, in a riser, carved only
     /// in the soft bed and under the ground, and open to the air at the
     /// cliff's face.
+    /// A chamber keeps a roof at least `ROOF_MIN` thick, or its roof has
+    /// fallen in: open to the sky over its middle (a collapse doline, or
+    /// a cenote where the chamber floods), with the fallen rock heaped on
+    /// its floor. Version 41 had chambers under 2 blocks of roof.
+    #[test]
+    fn thin_roofs_fall_in() {
+        let g = Generator::new(0x7e22ac0de, WorldShape::DEFAULT);
+        let (x0, z0, size) = (145_200, 35_120, 4_000);
+        let shapes = g.caves.shapes_near(&g, x0, z0, x0 + size, z0 + size);
+        let (mut thick, mut fallen) = (0, 0);
+        for c in shapes.iter().filter(|s| s.part == Part::Chamber) {
+            let (x, z) = (c.a[0].floor() as i64, c.a[2].floor() as i64);
+            if x < x0 || x >= x0 + size || z < z0 || z >= z0 + size {
+                continue;
+            }
+            let ground = g.surface_height(x, z);
+            let roof = ground as f64 - (c.a[1] + c.rv);
+            if roof >= ROOF_MIN {
+                thick += 1;
+                continue;
+            }
+            fallen += 1;
+            let open = |y: i64| {
+                let b = g.block_at(x, y, z);
+                b == blocks::AIR || b == blocks::WATER
+            };
+            assert!(
+                (c.a[1].ceil() as i64..=ground).all(open),
+                "chamber at ({x}, {z}) under {roof:.1} of roof, not open to the sky"
+            );
+            let floor = (c.a[1] - c.rv).floor() as i64;
+            assert!(
+                !open(floor + 1),
+                "chamber at ({x}, {z}): no breakdown on its floor at {}",
+                floor + 1
+            );
+        }
+        eprintln!("{thick} chambers under a thick roof, {fallen} fallen in");
+        assert!(fallen > 0, "no chamber has fallen in");
+    }
+
     #[test]
     fn rock_shelters_lie_under_caprock() {
         let g = Generator::new(0x7e22ac0de, WorldShape::DEFAULT);
@@ -1204,8 +1307,13 @@ mod world_tests {
                                 below_air = false;
                                 continue;
                             }
+                            // Or a fallen roof, whatever its rock (criterion 4).
+                            let p = [wx as f64 + 0.5, wy as f64 + 0.5, wz as f64 + 0.5];
                             assert!(
-                                soluble(strata.rock(wy)),
+                                soluble(strata.rock(wy))
+                                    || shapes
+                                        .iter()
+                                        .any(|s| s.part == Part::Collapse && s.contains(p)),
                                 "({wx}, {wy}, {wz}) carved {:?}",
                                 strata.rock(wy)
                             );
