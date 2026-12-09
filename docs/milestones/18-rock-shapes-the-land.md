@@ -257,4 +257,8 @@ the checklist will test *Landscape reflects rock*; today nothing can.
   searches 30 km either side of the equator (was 12): domes are rarer, not
   different. The mesa unit tests give the layer synthetic caprocks every
   23 or 37 blocks.
+  `mesa_walls_show_beds_to_the_floor` finds its mesas (the first three
+  hot-desert mesa tops 2 km apart) rather than standing at the butte M15's
+  walk flew past, which stood on no caprock and is gone: 2 331 wall
+  columns, 105 of them one rock top to foot (bar 5%).
 

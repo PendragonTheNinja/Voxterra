@@ -5171,49 +5171,70 @@ mod cliff_tests {
     /// plain stone to the floor). Since version 27 the bands are a clastic
     /// bed's own bedding and other beds show as themselves (M16 task 5),
     /// so a wall is "plain" when it is one block from top to foot. Around
-    /// the butte they flew past.
+    /// the first mesa tops found in hot desert (until M18, the butte they
+    /// flew past, which stood on no caprock and is gone since task 3).
     #[test]
     fn mesa_walls_show_beds_to_the_floor() {
         let g = Generator::new(0x7e22ac0de, WorldShape::DEFAULT);
         let (mut walls, mut plain) = (0u32, Vec::new());
         let n = CHUNK_SIZE as i64;
-        for dcz in -4..=4i64 {
-            for dcx in -4..=4i64 {
-                let (cx, cz) = ((42_911i64 >> 5) + dcx, (18_503i64 >> 5) + dcz);
-                let ground = g.column_ground(cx, cz);
-                let h = |lx: i64, lz: i64| ground.cells[(lz * n + lx) as usize].0.height;
-                for lz in 1..n - 1 {
-                    for lx in 1..n - 1 {
-                        let here = h(lx, lz);
-                        let low = h(lx + 1, lz)
-                            .min(h(lx - 1, lz))
-                            .min(h(lx, lz + 1))
-                            .min(h(lx, lz - 1));
-                        let (x, z) = (cx * n + lx, cz * n + lz);
-                        if here - low < 20
-                            || ground.cells[(lz * n + lx) as usize].1.body != Body::Dry
-                        {
-                            continue;
-                        }
-                        if !matches!(
-                            g.column(x, z).biome,
-                            biome::Biome::HotDesert
-                                | biome::Biome::HotSteppe
-                                | biome::Biome::ColdDesert
-                                | biome::Biome::Badlands
-                        ) {
-                            continue;
-                        }
-                        walls += 1;
-                        let face: std::collections::HashSet<_> =
-                            (low..=here - 2).map(|y| g.block_at(x, y, z)).collect();
-                        if face.len() < 2 {
-                            plain.push((x, z, here, low));
+        let size = g.shape.size_x();
+        let mut sites: Vec<(i64, i64)> = Vec::new();
+        'find: for z in (0..size).step_by(211) {
+            for x in (0..size).step_by(211) {
+                if g.landformed(x, z).2 == Some(MesaPart::Top)
+                    && g.column(x, z).biome == biome::Biome::HotDesert
+                    && sites
+                        .iter()
+                        .all(|&(sx, sz)| (sx - x).abs() + (sz - z).abs() > 2_000)
+                {
+                    sites.push((x, z));
+                    if sites.len() == 3 {
+                        break 'find;
+                    }
+                }
+            }
+        }
+        for &(sx, sz) in &sites {
+            for dcz in -4..=4i64 {
+                for dcx in -4..=4i64 {
+                    let (cx, cz) = ((sx >> 5) + dcx, (sz >> 5) + dcz);
+                    let ground = g.column_ground(cx, cz);
+                    let h = |lx: i64, lz: i64| ground.cells[(lz * n + lx) as usize].0.height;
+                    for lz in 1..n - 1 {
+                        for lx in 1..n - 1 {
+                            let here = h(lx, lz);
+                            let low = h(lx + 1, lz)
+                                .min(h(lx - 1, lz))
+                                .min(h(lx, lz + 1))
+                                .min(h(lx, lz - 1));
+                            let (x, z) = (cx * n + lx, cz * n + lz);
+                            if here - low < 20
+                                || ground.cells[(lz * n + lx) as usize].1.body != Body::Dry
+                            {
+                                continue;
+                            }
+                            if !matches!(
+                                g.column(x, z).biome,
+                                biome::Biome::HotDesert
+                                    | biome::Biome::HotSteppe
+                                    | biome::Biome::ColdDesert
+                                    | biome::Biome::Badlands
+                            ) {
+                                continue;
+                            }
+                            walls += 1;
+                            let face: std::collections::HashSet<_> =
+                                (low..=here - 2).map(|y| g.block_at(x, y, z)).collect();
+                            if face.len() < 2 {
+                                plain.push((x, z, here, low));
+                            }
                         }
                     }
                 }
             }
         }
+        eprintln!("sites {sites:?}: {walls} walls, {} plain", plain.len());
         assert!(walls > 50, "only {walls} wall columns");
         assert!(
             plain.len() * 20 < walls as usize,
