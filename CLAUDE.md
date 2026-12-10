@@ -366,7 +366,7 @@ belongs in the milestone's retrospective.*
   coasts and flood-basalt tubes are left out (owner, 2026-12-09). Chunk
   generation +7% and world creation +6% over M18's.
   Milestone 20, *Mineral Systems* (`docs/milestones/20-mineral-systems.md`,
-  ADR-0032 proposed), the last geology milestone, is **in progress**:
+  ADR-0032 proposed), the last geology milestone, is **built**:
   the world side only, checked with debug instruments (owner,
   2026-12-09). Task 1 built (v43): 21 ore blocks, the deposit lattices,
   native copper, bog iron, potash and clinker, the readout, the **O**
@@ -378,14 +378,16 @@ belongs in the milestone's retrospective.*
   banded iron. Task 4 built (v47): copper shale on redbeds, lead–zinc
   in dolostone, bauxite and nickel laterite. Task 5 built (v48):
   placers down the network (gold, cassiterite, garnet, black sand in
-  river beds) and the **U** pan key. Task 6 under way (v49–50): a
-  seam fix in fault scarps (v36's), two older tests task 4 had broken,
-  and the reach guarantee as a ballpark (owner, 2026-12-10: each need
-  within twice its ceiling; a first metal is no longer a Stone-Age
-  need), met with real common sources — chert nodules in limestone,
-  chert cobbles in gravel and till, overbank clay — and more greisen
-  and porphyry. Still to do: every world, cost against M19, the gallery
-  and the retrospective draft.
+  river beds) and the **U** pan key. Task 6 built (v49–50): a seam fix
+  in fault scarps (v36's, found by running the suite in dev), two older
+  tests task 4 had broken, and the reach guarantee as a ballpark
+  (owner, 2026-12-10: each need within twice its ceiling; a first metal
+  is no longer a Stone-Age need), met with real common sources — chert
+  nodules in limestone, chert cobbles in gravel and till, overbank clay
+  — and more greisen and porphyry. Every world passes; cost within
+  budget against M19. **M20 is built**; its retrospective draft has the
+  walk's sites. Every geology milestone (M16–M20) now waits on the
+  owner's walk.
 - **Open decision records:** ADR-0022 (relight and mesh off the frame) is
   proposed and its gate is met: the passes hold the frame thread ~320 ms
   of every sprinting second, and the 1% low is 72–77 fps against a median
@@ -409,7 +411,8 @@ belongs in the milestone's retrospective.*
   311, vox-mesh 76, vox-worldgen 193,
   vox-render 21 and vox-app 21 passing. The ignored
   `every_biome_in_every_world` and `every_landform_in_every_world` run in
-  release, about 14 minutes together. Then start the first unchecked item.
+  release, about 28 minutes together; `reach_guarantee` about 2. Then start
+  the first unchecked item.
 - **Instruments (from M11):** the P key logs a `VIEW` line (exact position,
   angles, window, settings) and a `hole_census` — the frame re-rendered six
   ways on the player's GPU with pinholes counted per variant. In the cloud

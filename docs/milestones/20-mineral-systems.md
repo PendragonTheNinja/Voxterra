@@ -478,3 +478,123 @@ its site (`ore::Params`):
   6 min (10), clay 12 (10), copper 75 (45), tin 80 (45), iron 45 (60),
   coal 93 (60), gold 54 (180), gems 186 (180), the industrial metals
   103 (180). Tin, copper and coal are the ones a player may walk for.
+- **Gallery**: `task6-floodplain-blocks.png`, drawn by a new instrument,
+  `block_section` (`map.rs`, ignored): the blocks as generated along a
+  line, each in its own colour — what `cross_section`'s units leave out.
+- **Cost against M19** (version 42 in a worktree against version 50,
+  release, run twice each, alternately): surface chunks of a column
+  3.23/2.88 ms against 2.80/2.95 (no change); a karst column 4.53/4.59
+  against 4.82/4.76 (+5%); LOD nodes at strides 2, 16 and 128 unchanged
+  within noise. World creation adds the placer pass, 1.0–1.9 s on a
+  network of 15–31 s (+5–8%). Both within the ~10% budgets.
+
+## The retrospective (draft, 2026-12-10)
+
+**Not closed.** Every task is built and the automated criteria hold for
+what was built. The bench that counts and the owner's walk (criterion
+10) are his. This section becomes the retrospective when he has walked
+version 50 or later.
+
+### The suite
+
+The full suite passes on version 50 **in the dev profile**: vox-core
+311, vox-mesh 76, vox-worldgen 193, vox-render 21, vox-app 21.
+`every_biome_in_every_world` and `every_landform_in_every_world` pass
+(1 660 s, release). `reach_guarantee` passes (121 s, release).
+
+### Criteria
+
+1. **ADR first:** ADR-0032, written before task 1, with an *As built*
+   for each task; every tunable is a field of `ore::Params` or
+   `placer::Params`, each type's abundance its lattice's `share`.
+   **Met, pending acceptance.**
+2. **Instruments:** `ore_map` (deposits and placer trains), deposits in
+   `cross_section`, `block_section` (task 6), the readout's ore line,
+   the **O** assay and **U** pan keys, `ore_survey` and `placer_survey`
+   over three worlds. **Met.**
+3. **Every deposit in its setting and host:**
+   `ore_lies_in_its_host_however_a_chunk_is_reached` checks all sixteen
+   types' hosts and settings over sample deposits; the settings are
+   asked of the province, the pluton and the column before a site is
+   kept (`setting`). The criterion's list — no porphyry off an arc, no
+   tin off a collision granite, no kimberlite outside the oldest
+   cratons, no MVT outside dolostone, no laterite outside a weathering
+   plain, no coal in desert beds, no banded iron younger than age 2 —
+   holds by construction and in the host test. **Met** (sample sites
+   per type, where the criterion says many seeds).
+4. **Real in size and shape:** porphyry shells 150–400 across round
+   their stock's roof; veins 1–3 thick in swarms along a strike; a
+   copper-shale sheet one bed thick on one horizon; VMS lenses on one
+   lava top; chromite pods; kimberlite pipes tapering down. The
+   gallery's sections show each. **Met.**
+5. **Every lode above a size tells:** gossans over porphyry, skarn and
+   VMS that reach the ground; a green stain over native copper and
+   copper shale; white ribs over epithermal veins; yellow ground over a
+   pipe; a laterite crust; clinker over burnt coal; and a placer train
+   downstream of every exposed gold, tin, kimberlite, chromite and
+   banded-iron lode, richer upstream until its source
+   (`a_train_fades_downstream_and_stops_at_its_source`). **Met.**
+6. **Progression is geography:** the reach guarantee as a ballpark
+   (owner, 2026-12-10), each need within twice its §13 ceiling from 36
+   spawns, the Stone-Age needs within one and a half. Worst: tool stone
+   6 min, clay 12, copper 75, tin 80, iron 45, coal 93, gold 54, gems
+   186, the industrial metals 103. A first metal is no longer a
+   Stone-Age need (owner). Copper and tin rarely in one place: tin only
+   on collision granites, copper on arc stocks, old basalts, sea-floor
+   lavas and redbeds. **Met, as amended.**
+7. **Near and far agree:** `indicators_at_the_ground_are_the_lods_top`
+   and the placer test: where an indicator or a placer is the top block
+   the LOD's top is full resolution's at stride 1 to 4; heights
+   unchanged (`lod_surface_matches_full_resolution_in_every_biome`).
+   **Met.**
+8. **The earlier milestones hold:** the suite above. Tests changed on
+   purpose: `lod_cliffs_wear_the_beds_full_resolution_shows` skips chert
+   as it skipped flint (a nodule is not a bed), and
+   `soil_lies_on_the_bedrock` counts a chert cobble as soil. Two
+   earlier tests that task 4 broke were found in task 6 and fixed in
+   the generator, not in the tests (`inselbergs_stand_on_weathered_plains`,
+   `hot_springs_hold_their_water`). **Met.**
+9. **Sound and fast:** `ore_lies_in_its_host_however_a_chunk_is_reached`
+   and the placer test (a chunk alone, on the next lap, and `block_at`
+   agree); `GENERATOR_VERSION` 42 → 50, each pinned. Chunk generation
+   within noise of M19's (a karst column +5%), world creation +5–8%.
+   `--bench` is the owner's. **Met but for the bench.**
+10. **The owner's walk:** to come.
+
+### For the walk
+
+Default world (seed `0x7e22ac0de`). The readout's ore line names a
+deposit; **O** assays the block under the crosshair, **U** pans the
+column underfoot.
+
+- **A porphyry under its gossan, its rings round it**: (31 881, 1 394)
+  — the gallery's section; the arc's others are on its 16 km map.
+- **A tin stream panned up to its granite**: the greisen at
+  (38 367, 3 062); pan downstream of it and follow the `PAN` line's
+  "upstream" back to the veins.
+- **Gold in the pan, richer upstream, to the vein**: the orogenic swarm
+  at (39 945, 597); its train is the gallery's yellow one.
+- **A copper bed's green stain**: (34 967, 4 690).
+- **Coal in a valley side**: clinker marks a burnt seam at
+  (34 609, 3 528).
+- **Lead–zinc in an old cave**: (73 133, 106 095), in dolostone.
+- **Also**: a kimberlite's yellow ground (47 087, 2 746); chromite in an
+  ophiolite (37 392, 525); a VMS lens (142 158, 4 168); iron ore in
+  banded iron (139 368, 53 448); bauxite (33 002, 3 130); native copper
+  (114 019, 9 204); bog iron (43 286, 1 051).
+- **Stone-Age materials**: the floodplain at (141 831, 70 147) — clay
+  under the banks, chert cobbles in the river, nodules in the limestone
+  under it (the gallery's block section).
+
+### What it carries forward
+
+- **Ore reads as colour only.** Twenty-odd minerals are a colour each
+  until texturing; bauxite is close to red sandstone (task 4's note).
+- **Placers are not concentrated at inside bends** (task 5): left for
+  the walk to judge.
+- **Supergene enrichment** under gossans is not built (a non-goal).
+- **The reach guarantee is a ballpark.** Copper, tin and coal are the
+  needs a player may walk 1–1.5 hours for from an unlucky spawn; faster
+  travel (phase 2) is the owner's answer, abundance the knob if not.
+- **The suite runs in dev.** Release runs hid a seam bug (v36–v48);
+  the debug assertions are part of the check.

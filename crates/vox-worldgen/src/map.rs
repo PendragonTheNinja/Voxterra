@@ -2545,4 +2545,46 @@ mod geology_map {
         write_png(&path, px as u32, rows as u32, &img).unwrap();
         println!("wrote {}", path.display());
     }
+
+    /// The blocks as generated (`block_at`) along a line of X, each block
+    /// `BS_PX` pixels square in its own colour: what `cross_section`'s
+    /// units leave out — soils, nodules, cobbles, ore as laid. M20 task 6:
+    /// `BS=x0,x1,z,y0,y1 cargo test -p vox-worldgen --release block_section -- --ignored`.
+    #[test]
+    #[ignore]
+    fn block_section() {
+        let (g, _, dir) = map_world();
+        let reg = BlockRegistry::default_set();
+        let v: Vec<i64> = std::env::var("BS")
+            .expect("BS=x0,x1,z,y0,y1")
+            .split(',')
+            .map(|s| s.trim().parse().unwrap())
+            .collect();
+        let (x0, x1, z, y0, y1) = (v[0], v[1], v[2], v[3], v[4]);
+        let s: usize = std::env::var("BS_PX")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(6);
+        let (w, h) = ((x1 - x0 + 1) as usize, (y1 - y0 + 1) as usize);
+        let mut img = vec![0u8; w * s * h * s * 3];
+        for i in 0..w {
+            for j in 0..h {
+                let b = g.block_at(x0 + i as i64, y1 - j as i64, z);
+                let c = if b.is_air() {
+                    [215, 228, 240]
+                } else {
+                    rock_rgb(&reg, b)
+                };
+                for dy in 0..s {
+                    for dx in 0..s {
+                        let k = ((j * s + dy) * w * s + i * s + dx) * 3;
+                        img[k..k + 3].copy_from_slice(&c);
+                    }
+                }
+            }
+        }
+        let path = dir.join(format!("blocks-{x0}-{x1}-{z}.png"));
+        write_png(&path, (w * s) as u32, (h * s) as u32, &img).unwrap();
+        println!("wrote {}", path.display());
+    }
 }
