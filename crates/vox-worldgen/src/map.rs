@@ -2467,7 +2467,14 @@ mod geology_map {
                     let params = g.ores.params();
                     crate::ore::ore_block(&ores, params, &here).or_else(|| {
                         crate::ore::deposit_of(&ores, params, &here)
-                            .filter(|(k, _)| *k != crate::ore::Kind::Porphyry)
+                            .filter(|(k, _)| {
+                                !matches!(
+                                    k,
+                                    crate::ore::Kind::Porphyry
+                                        | crate::ore::Kind::Vms
+                                        | crate::ore::Kind::Chromite
+                                )
+                            })
                             .map(|(k, _)| crate::ore::mineral(k))
                     })
                 } {

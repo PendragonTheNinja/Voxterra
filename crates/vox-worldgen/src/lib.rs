@@ -709,7 +709,11 @@ pub enum DrainageSource {
 ///   45 — flint in chalk and pegmatite in a granite's shell hashed within
 ///   the world-size quantum, so they are the same on every lap (M20's
 ///   next-lap check found them differing since M16 and M17).
-pub const GENERATOR_VERSION: u32 = 45;
+///   46 — M20 task 3: old crust's deposits — orogenic gold veins in
+///   greenstone and slate belts, massive sulphide lenses on an old sea
+///   floor, chromite in ophiolites and layered gabbros, kimberlite pipes
+///   in shields, iron ore in banded iron near the ground.
+pub const GENERATOR_VERSION: u32 = 46;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -5736,6 +5740,11 @@ mod tests {
             (ore::Kind::Skarn, 29_262, 12_956),
             (ore::Kind::Greisen, 38_367, 3_062),
             (ore::Kind::Epithermal, 29_043, 13_406),
+            (ore::Kind::OrogenicGold, 39_945, 597),
+            (ore::Kind::Vms, 142_158, 4_168),
+            (ore::Kind::Chromite, 37_392, 525),
+            (ore::Kind::Kimberlite, 47_087, 2_746),
+            (ore::Kind::IronFormation, 139_368, 53_448),
         ] {
             let near = g
                 .ores
@@ -5832,7 +5841,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (45, 0xacaf_0cb0_ebfc_c558);
+        const PINNED: (u32, u64) = (46, 0xb332_d7f7_f5cc_61c6);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

@@ -138,6 +138,15 @@ every surface block; nothing else in the LOD changes.
   in the deposit's own frame, so the seam of the torus lays the same ore
   on every lap. §6: the LOD asks the lattices for its tops at strides up
   to 4 only; beyond that a body is a few cells wide.
+- **Task 2 (versions 44–45).** The deposits round intrusions take no
+  lattice of their own: their sites are M17's plutons, each asked once
+  per type and kept by the type's share, the setting judged against the
+  rock the column actually holds (M17 cuts only older rock).
+- **Task 3 (version 46).** Old crust's five types are lattices again.
+  A site may carry what its body needs from its setting: a VMS lens its
+  sea-floor horizon, chromite whether it is an ophiolite's pods or a
+  layered gabbro's seams. A kimberlite pipe's tell is clay at its top,
+  not a hollow, so §6's heights are untouched.
 
 ## Owner's decision on ore storage (2026-12-09)
 

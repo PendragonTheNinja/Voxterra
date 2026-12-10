@@ -16,6 +16,10 @@
 //! Task 1's deposits need no new process: native copper in the tops of
 //! old basalt flows, bog iron in wetlands, potash at the tops of salt
 //! beds, and clinker where a coal seam near the ground once burned.
+//! Task 2's lie round M17's plutons; task 3's in old crust — gold veins in
+//! greenstone and slate belts, massive sulphide lenses on an old sea
+//! floor, chromite in ophiolites and layered gabbros, kimberlite pipes
+//! through the oldest cratons, and iron ore in banded iron.
 
 use vox_core::registry as r;
 use vox_core::{BlockId, SEA_LEVEL_BLOCKS, WorldShape};
@@ -53,10 +57,26 @@ pub enum Kind {
     /// A swarm of banded quartz veins with gold, from the ground down,
     /// over an arc's or a hotspot's buried intrusion (the Comstock).
     Epithermal,
+    /// Gold in quartz veins along the shear zones of a greenstone or
+    /// slate belt, deep and long (the Mother Lode, Kalgoorlie).
+    OrogenicGold,
+    /// A lens of massive sulphide — sphalerite, chalcopyrite, galena — on
+    /// an old sea floor, where hot springs vented over pillow basalt and
+    /// the mud buried them (Cyprus, Kidd Creek).
+    Vms,
+    /// Chromite in pods in an ophiolite's mantle rock, or in seams through
+    /// a layered gabbro (the Bushveld).
+    Chromite,
+    /// A carrot-shaped pipe of kimberlite through the oldest craton,
+    /// weathered at its top to clay (Kimberley, the Big Hole).
+    Kimberlite,
+    /// Banded iron leached of its chert near the ground, left as ore (the
+    /// Pilbara, the Mesabi).
+    IronFormation,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 13] = [
         Kind::NativeCopper,
         Kind::BogIron,
         Kind::Potash,
@@ -65,6 +85,11 @@ impl Kind {
         Kind::Skarn,
         Kind::Greisen,
         Kind::Epithermal,
+        Kind::OrogenicGold,
+        Kind::Vms,
+        Kind::Chromite,
+        Kind::Kimberlite,
+        Kind::IronFormation,
     ];
 
     /// Whether a type is placed by M17's plutons rather than a lattice of
@@ -87,6 +112,11 @@ impl Kind {
             Kind::Skarn => "skarn",
             Kind::Greisen => "tin-tungsten greisen",
             Kind::Epithermal => "epithermal gold veins",
+            Kind::OrogenicGold => "orogenic gold veins",
+            Kind::Vms => "massive sulphide lens (VMS)",
+            Kind::Chromite => "chromite",
+            Kind::Kimberlite => "kimberlite pipe",
+            Kind::IronFormation => "iron ore in banded iron",
         }
     }
 
@@ -102,6 +132,11 @@ impl Kind {
             Kind::Skarn => 420,
             Kind::Greisen => 340,
             Kind::Epithermal => 120,
+            Kind::OrogenicGold => 300,
+            Kind::Vms => 300,
+            Kind::Chromite => 300,
+            Kind::Kimberlite => 500,
+            Kind::IronFormation => 80,
         }
     }
 
@@ -137,6 +172,12 @@ pub struct Params {
     pub skarn: Lattice,
     pub greisen: Lattice,
     pub epithermal: Lattice,
+    /// Old crust's (task 3), lattices of their own.
+    pub orogenic_gold: Lattice,
+    pub vms: Lattice,
+    pub chromite: Lattice,
+    pub kimberlite: Lattice,
+    pub iron_formation: Lattice,
     /// Native copper: a flood basalt's flows are this thick (least, most),
     /// and the top this many blocks of each is vesicular, the ore's host.
     pub flow: (i64, i64),
@@ -165,6 +206,20 @@ pub struct Params {
     pub pod: f64,
     /// Greisen: its sheets' reach below and above the granite's roof.
     pub greisen_span: (f64, f64),
+    /// VMS: the lens's thickness at its centre, and how far from its
+    /// horizon at the site a column's own sea floor may lie and still be
+    /// the same horizon.
+    pub vms_thick: f64,
+    pub vms_window: i64,
+    /// The least thickness of the lava bed under it: a pile of pillows,
+    /// not one flow through a platform's cover.
+    pub vms_floor: i64,
+    /// Chromite in a layered gabbro: its seams' spacing.
+    pub chromite_seam: i64,
+    /// Kimberlite: the depth over which a pipe narrows to a third of its
+    /// width at the ground, and the depth of its weathered top (clay).
+    pub kimberlite_taper: f64,
+    pub yellow_ground: i64,
 }
 
 impl Default for Params {
@@ -218,6 +273,36 @@ impl Default for Params {
                 radius: (150.0, 350.0),
                 grade: 0.08,
             },
+            orogenic_gold: Lattice {
+                cell: 1_500,
+                share: 0.5,
+                radius: (200.0, 500.0),
+                grade: 0.06,
+            },
+            vms: Lattice {
+                cell: 1_500,
+                share: 0.8,
+                radius: (60.0, 160.0),
+                grade: 0.8,
+            },
+            chromite: Lattice {
+                cell: 1_500,
+                share: 0.5,
+                radius: (80.0, 250.0),
+                grade: 0.5,
+            },
+            kimberlite: Lattice {
+                cell: 4_000,
+                share: 0.35,
+                radius: (35.0, 90.0),
+                grade: 1.0,
+            },
+            iron_formation: Lattice {
+                cell: 1_200,
+                share: 0.6,
+                radius: (150.0, 400.0),
+                grade: 0.55,
+            },
             flow: (8, 16),
             flow_top: 2,
             stain: 0.35,
@@ -233,6 +318,12 @@ impl Default for Params {
             skarn_reach: 14,
             pod: 5.0,
             greisen_span: (40.0, 25.0),
+            vms_thick: 12.0,
+            vms_window: 30,
+            vms_floor: 20,
+            chromite_seam: 24,
+            kimberlite_taper: 700.0,
+            yellow_ground: 6,
         }
     }
 }
@@ -261,6 +352,11 @@ pub struct Deposit {
     pub spacing: f64,
     pub thick: f64,
     pub veins: i64,
+    /// VMS: the height of its sea-floor horizon at the site.
+    pub level: i64,
+    /// Chromite: in a layered gabbro's seams rather than an ophiolite's
+    /// pods.
+    pub layered: bool,
 }
 
 /// The pluton a deposit round an intrusion belongs to.
@@ -338,6 +434,11 @@ pub fn mineral(kind: Kind) -> BlockId {
         Kind::Skarn => r::MAGNETITE,
         Kind::Greisen => r::CASSITERITE,
         Kind::Epithermal => r::QUARTZ_VEIN,
+        Kind::OrogenicGold => r::GOLD_QUARTZ,
+        Kind::Vms => r::SPHALERITE,
+        Kind::Chromite => r::CHROMITE,
+        Kind::Kimberlite => r::KIMBERLITE,
+        Kind::IronFormation => r::MAGNETITE,
     }
 }
 
@@ -435,6 +536,11 @@ pub fn deposit_of<'a>(
     host
 }
 
+/// The old sea floor's lavas a massive sulphide lens lies on.
+fn mafic(b: BlockId) -> bool {
+    matches!(b, r::BASALT | r::GREENSTONE | r::AMPHIBOLITE)
+}
+
 /// A hash in `[0, 1)` of a block and a deposit.
 fn hash3(x: i64, y: i64, z: i64, id: u64) -> f64 {
     let v = mix64(
@@ -520,10 +626,51 @@ fn in_host(d: &Deposit, p: &Params, h: &Here) -> bool {
                 && z <= p.greisen_span.1
                 && vein_distance(d, px, pz) < d.thick
         }
-        Kind::Epithermal => {
+        Kind::Epithermal | Kind::OrogenicGold => {
             let (px, pz) = (h.x as f64 + 0.5, h.z as f64 + 0.5);
             hard(h.base) && vein_distance(d, px, pz) < d.thick
         }
+        Kind::Vms => {
+            if h.y >= h.ground - p.gossan_depth && crust(h.base) {
+                // The cap, over a lens near the air.
+                return d.level >= h.ground - p.gossan_reach;
+            }
+            if !mafic(h.base) {
+                return false;
+            }
+            // The top of a lava bed under sediment, on the site's horizon:
+            // the lens thins to nothing at its edge.
+            let (bottom, top) = h.strata.bed(h.y);
+            if top == i64::MAX
+                || (top - d.level).abs() > p.vms_window
+                || top.saturating_sub(bottom) < p.vms_floor
+            {
+                return false;
+            }
+            let above = h.strata.rock(top + 1);
+            if mafic(above) || !hard(above) {
+                return false;
+            }
+            let reach = d.reach(h.x as f64 + 0.5, h.z as f64 + 0.5);
+            (h.y as f64) > top as f64 - p.vms_thick * (1.0 - reach * reach)
+        }
+        Kind::Chromite => {
+            if d.layered {
+                h.base == r::GABBRO && h.y.rem_euclid(p.chromite_seam) == 0
+            } else {
+                matches!(h.base, r::PERIDOTITE | r::SERPENTINITE)
+            }
+        }
+        Kind::Kimberlite => {
+            if !crust(h.base) {
+                return false;
+            }
+            // A carrot: narrowing with depth.
+            let depth = (h.ground - h.y) as f64;
+            let reach = d.reach(h.x as f64 + 0.5, h.z as f64 + 0.5);
+            reach < 1.0 - 0.67 * (depth / p.kimberlite_taper).min(1.0)
+        }
+        Kind::IronFormation => h.base == r::BANDED_IRON,
     }
 }
 
@@ -580,11 +727,47 @@ fn body(d: &Deposit, p: &Params, h: &Here, reach: f64) -> Option<BlockId> {
                 r::QUARTZ_VEIN
             })
         }
-        Kind::Epithermal => Some(if roll < d.grade_at(reach) {
+        Kind::Epithermal | Kind::OrogenicGold => Some(if roll < d.grade_at(reach) {
             r::GOLD_QUARTZ
         } else {
             r::QUARTZ_VEIN
         }),
+        Kind::Vms => {
+            if h.y >= h.ground - p.gossan_depth && crust(h.base) {
+                return (reach < 0.6 && roll < p.gossan).then_some(r::GOSSAN);
+            }
+            // Massive: most of the lens is sulphide, zinc over copper, a
+            // little lead.
+            let g = d.grade_at(reach.min(0.7));
+            (roll < g).then(|| {
+                let f = roll / g;
+                if f < 0.45 {
+                    r::SPHALERITE
+                } else if f < 0.8 {
+                    r::CHALCOPYRITE
+                } else {
+                    r::GALENA
+                }
+            })
+        }
+        Kind::Chromite if d.layered => (roll < d.grade_at(reach)).then_some(r::CHROMITE),
+        Kind::Chromite => {
+            // Pods in the mantle rock.
+            let c = p.pod as i64;
+            let pod = hash3(
+                (h.x - d.x.floor() as i64).div_euclid(c),
+                h.y.div_euclid(c),
+                (h.z - d.z.floor() as i64).div_euclid(c),
+                d.id ^ 0xC40,
+            );
+            (pod < d.grade_at(reach) * 0.4 && roll < 0.8).then_some(r::CHROMITE)
+        }
+        Kind::Kimberlite => Some(if h.y > h.ground - p.yellow_ground {
+            r::CLAY
+        } else {
+            r::KIMBERLITE
+        }),
+        Kind::IronFormation => (roll < d.grade_at(reach)).then_some(r::MAGNETITE),
     }
 }
 
@@ -660,6 +843,11 @@ impl Ores {
             Kind::Skarn => &self.params.skarn,
             Kind::Greisen => &self.params.greisen,
             Kind::Epithermal => &self.params.epithermal,
+            Kind::OrogenicGold => &self.params.orogenic_gold,
+            Kind::Vms => &self.params.vms,
+            Kind::Chromite => &self.params.chromite,
+            Kind::Kimberlite => &self.params.kimberlite,
+            Kind::IronFormation => &self.params.iron_formation,
         }
     }
 
@@ -728,9 +916,9 @@ impl Ores {
                 if (nx - x).powi(2) + (nz - z).powi(2) > rad * rad {
                     continue;
                 }
-                if !self.setting(g, kind, x as i64, z as i64) {
+                let Some(site) = self.setting(g, kind, x as i64, z as i64) else {
                     continue;
-                }
+                };
                 let (fl, fh) = self.params.flow;
                 // The cell's own, on every lap.
                 let (nx, nz) = ((self.size.0 / l.cell).max(1), (self.size.1 / l.cell).max(1));
@@ -740,6 +928,9 @@ impl Ores {
                         ^ ((i.rem_euclid(nx) as u64) << 24)
                         ^ (j.rem_euclid(nz) as u64),
                 );
+                // Gold veins: a swarm along the belt's shear zones.
+                let a = self.h(kind, i, j, 6) * std::f64::consts::PI;
+                let gold = kind == Kind::OrogenicGold;
                 out.push(Deposit {
                     kind,
                     x,
@@ -749,10 +940,24 @@ impl Ores {
                     id,
                     flow: fl + (self.h(kind, i, j, 5) * (fh - fl + 1) as f64) as i64,
                     pluton: None,
-                    strike: (1.0, 0.0),
-                    spacing: 0.0,
-                    thick: 0.0,
-                    veins: 0,
+                    strike: (a.cos(), a.sin()),
+                    spacing: if gold {
+                        20.0 + 40.0 * self.h(kind, i, j, 7)
+                    } else {
+                        0.0
+                    },
+                    thick: if gold {
+                        0.6 + 0.9 * self.h(kind, i, j, 8)
+                    } else {
+                        0.0
+                    },
+                    veins: if gold {
+                        2 + (self.h(kind, i, j, 9) * 4.0) as i64
+                    } else {
+                        0
+                    },
+                    level: site.level,
+                    layered: site.layered,
                 });
             }
         }
@@ -890,6 +1095,8 @@ impl Ores {
                     Kind::Epithermal => 3 + (u(8) * 5.0) as i64,
                     _ => 0,
                 },
+                level: 0,
+                layered: false,
             });
         }
         out
@@ -976,12 +1183,13 @@ impl Ores {
     }
 
     /// Whether a type's system can run at a site (ADR-0032 §2): judged
-    /// once, at the site's column.
-    fn setting(&self, g: &Generator, kind: Kind, x: i64, z: i64) -> bool {
-        match kind {
+    /// once, at the site's column; what the body takes from the site.
+    fn setting(&self, g: &Generator, kind: Kind, x: i64, z: i64) -> Option<Site> {
+        let plain = Site::default();
+        let ok = match kind {
             Kind::NativeCopper => {
                 if !matches!(g.province(x, z), Province::FloodBasalt | Province::Rift) {
-                    return false;
+                    return None;
                 }
                 let h = g.surface_height(x, z);
                 let strata = g.geology().strata(g.elevation(), x, z);
@@ -994,7 +1202,7 @@ impl Ores {
             Kind::BogIron => {
                 let (s, w) = g.ground(x, z);
                 if w.body != Body::Wetland || s.height <= SEA_LEVEL_BLOCKS {
-                    return false;
+                    return None;
                 }
                 // Iron-bearing ground: not over limestone, whose water
                 // carries no iron.
@@ -1011,10 +1219,117 @@ impl Ores {
                 salt
             }
             Kind::Porphyry | Kind::Skarn | Kind::Greisen | Kind::Epithermal => false,
+            Kind::OrogenicGold => {
+                // A greenschist belt: greenstone, slate or phyllite in the
+                // column, in old or crushed crust.
+                if !matches!(
+                    g.province(x, z),
+                    Province::Shield
+                        | Province::OldOrogen
+                        | Province::OrogenCore
+                        | Province::FoldThrustBelt
+                        | Province::Suture
+                ) {
+                    return None;
+                }
+                let h = g.surface_height(x, z);
+                if h <= SEA_LEVEL_BLOCKS {
+                    return None;
+                }
+                let mut belt = false;
+                g.geology()
+                    .strata(g.elevation(), x, z)
+                    .runs(h - kind.depth(), h, |_, _, rock| {
+                        belt |= matches!(rock, r::GREENSTONE | r::SLATE | r::PHYLLITE);
+                    });
+                belt
+            }
+            Kind::Vms => {
+                if !matches!(
+                    g.province(x, z),
+                    Province::IslandArc
+                        | Province::Suture
+                        | Province::Shield
+                        | Province::OrogenCore
+                        | Province::OldOrogen
+                ) {
+                    return None;
+                }
+                let h = g.surface_height(x, z);
+                if h <= SEA_LEVEL_BLOCKS {
+                    return None;
+                }
+                // The highest lava bed under sediment: its top is the old
+                // sea floor.
+                let strata = g.geology().strata(g.elevation(), x, z);
+                let mut above = r::AIR;
+                let mut level = None;
+                let floor = self.params.vms_floor;
+                strata.runs(h - kind.depth(), h, |_, high, rock| {
+                    if level.is_none() && mafic(rock) && !mafic(above) && hard(above) {
+                        let (bottom, top) = strata.bed(high);
+                        if top != i64::MAX && top.saturating_sub(bottom) >= floor {
+                            level = Some(top);
+                        }
+                    }
+                    above = rock;
+                });
+                return level.map(|level| Site {
+                    level,
+                    ..Site::default()
+                });
+            }
+            Kind::Chromite => {
+                let province = g.province(x, z);
+                let h = g.surface_height(x, z);
+                if h <= SEA_LEVEL_BLOCKS {
+                    return None;
+                }
+                let strata = g.geology().strata(g.elevation(), x, z);
+                let (mut mantle, mut gabbro) = (false, false);
+                strata.runs(h - kind.depth(), h, |_, _, rock| {
+                    mantle |= matches!(rock, r::PERIDOTITE | r::SERPENTINITE);
+                    gabbro |= rock == r::GABBRO;
+                });
+                // An ophiolite's mantle rock; else a gabbro intruded into a
+                // continent's rift or over a plume, layered as it cooled.
+                return if province == Province::Suture && mantle {
+                    Some(plain)
+                } else if gabbro
+                    && matches!(
+                        province,
+                        Province::Rift | Province::HotspotChain | Province::FloodBasalt
+                    )
+                {
+                    Some(Site {
+                        layered: true,
+                        ..plain
+                    })
+                } else {
+                    None
+                };
+            }
+            // Only the oldest crust is deep and cold enough for diamond.
+            Kind::Kimberlite => {
+                g.province(x, z) == Province::Shield && g.surface_height(x, z) > SEA_LEVEL_BLOCKS
+            }
+            Kind::IronFormation => {
+                let h = g.surface_height(x, z);
+                if h <= SEA_LEVEL_BLOCKS {
+                    return None;
+                }
+                let mut iron = false;
+                g.geology()
+                    .strata(g.elevation(), x, z)
+                    .runs(h - kind.depth(), h, |_, _, rock| {
+                        iron |= rock == r::BANDED_IRON;
+                    });
+                iron
+            }
             Kind::Clinker => {
                 let h = g.surface_height(x, z);
                 if h <= SEA_LEVEL_BLOCKS {
-                    return false;
+                    return None;
                 }
                 let strata = g.geology().strata(g.elevation(), x, z);
                 // A seam whose top comes within reach of the air, where a
@@ -1025,8 +1340,16 @@ impl Ores {
                 });
                 coal
             }
-        }
+        };
+        ok.then_some(plain)
     }
+}
+
+/// What a lattice site's body takes from its setting.
+#[derive(Clone, Copy, Debug, Default)]
+struct Site {
+    level: i64,
+    layered: bool,
 }
 
 #[cfg(test)]
@@ -1048,6 +1371,11 @@ mod tests {
             Kind::Skarn => (29_262, 12_956),
             Kind::Greisen => (38_367, 3_062),
             Kind::Epithermal => (29_043, 13_406),
+            Kind::OrogenicGold => (39_945, 597),
+            Kind::Vms => (142_158, 4_168),
+            Kind::Chromite => (37_392, 525),
+            Kind::Kimberlite => (47_087, 2_746),
+            Kind::IronFormation => (139_368, 53_448),
         };
         let found = g
             .ores
@@ -1074,7 +1402,11 @@ mod tests {
             ],
             Kind::Skarn => &[r::MAGNETITE, r::CHALCOPYRITE],
             Kind::Greisen => &[r::CASSITERITE, r::WOLFRAMITE, r::QUARTZ_VEIN],
-            Kind::Epithermal => &[r::GOLD_QUARTZ, r::QUARTZ_VEIN],
+            Kind::Epithermal | Kind::OrogenicGold => &[r::GOLD_QUARTZ, r::QUARTZ_VEIN],
+            Kind::Vms => &[r::SPHALERITE, r::CHALCOPYRITE, r::GALENA],
+            Kind::Chromite => &[r::CHROMITE],
+            Kind::Kimberlite => &[r::KIMBERLITE],
+            Kind::IronFormation => &[r::MAGNETITE],
         }
     }
 
@@ -1143,6 +1475,44 @@ mod tests {
                                 .any(|k| matches!(strata.rock(y - k), r::COAL | r::FOSSIL_COAL)),
                             "({x}, {y}, {z})"
                         ),
+                        Kind::OrogenicGold => assert!(
+                            matches!(
+                                g.province(d.x as i64, d.z as i64),
+                                Province::Shield
+                                    | Province::OldOrogen
+                                    | Province::OrogenCore
+                                    | Province::FoldThrustBelt
+                                    | Province::Suture
+                            ),
+                            "({x}, {y}, {z})"
+                        ),
+                        Kind::Vms => {
+                            assert!(mafic(strata.rock(y)), "({x}, {y}, {z})");
+                            let (bottom, top) = strata.bed(y);
+                            assert!((top - d.level).abs() <= p.vms_window, "({x}, {y}, {z})");
+                            assert!(top - bottom >= p.vms_floor, "({x}, {y}, {z})");
+                            assert!(!mafic(strata.rock(top + 1)), "({x}, {y}, {z})");
+                        }
+                        Kind::Chromite => {
+                            let rock = strata.rock(y);
+                            if d.layered {
+                                assert_eq!(rock, r::GABBRO, "({x}, {y}, {z})");
+                            } else {
+                                assert!(
+                                    matches!(rock, r::PERIDOTITE | r::SERPENTINITE),
+                                    "({x}, {y}, {z})"
+                                );
+                                assert_eq!(g.province(d.x as i64, d.z as i64), Province::Suture);
+                            }
+                        }
+                        Kind::Kimberlite => assert_eq!(
+                            g.province(d.x as i64, d.z as i64),
+                            Province::Shield,
+                            "({x}, {y}, {z})"
+                        ),
+                        Kind::IronFormation => {
+                            assert_eq!(strata.rock(y), r::BANDED_IRON, "({x}, {y}, {z})")
+                        }
                         // Round intrusions: the pluton of the right kind
                         // in the right province.
                         _ => {
@@ -1215,6 +1585,7 @@ mod tests {
             Kind::NativeCopper,
             Kind::Porphyry,
             Kind::Epithermal,
+            Kind::Kimberlite,
         ] {
             let d = one_of(&g, kind);
             let (ox, oz) = (((d.x as i64) >> 5) << 5, ((d.z as i64) >> 5) << 5);
@@ -1269,7 +1640,7 @@ mod tests {
                 let of: Vec<&Deposit> = deposits.iter().filter(|d| d.kind == k).collect();
                 let first: Vec<(i64, i64)> = of
                     .iter()
-                    .take(4)
+                    .take(6)
                     .map(|d| (d.x as i64, d.z as i64))
                     .collect();
                 println!("  {:<36} {:>6}  e.g. {first:?}", k.name(), of.len());

@@ -293,3 +293,53 @@ After M19 the world has rock, landscape, water and caves, and no ore:
   The fingerprint hashes chunks at one of each.
 - `cross_section` now draws each block as laid, so a porphyry's rings, a
   gossan and veins show; a sparse ore is still drawn over its whole host.
+
+## Task 3 as built (2026-12-10, `GENERATOR_VERSION` 46)
+
+Five lattices of their own, each kept only where its setting holds at
+its site (`ore::Params`):
+
+- **Orogenic gold** (shield, old orogen, orogen core, fold belt or
+  suture, with greenstone, slate or phyllite within 300 of the ground;
+  cell 1 500, half kept): a swarm of 2–5 parallel veins along one strike,
+  1–3 thick, 20–60 apart, 200–500 long, from the ground down 300, through
+  any hard rock of the belt: vein quartz with gold-bearing quartz (~6% at
+  the centre). Their white ribs reach the ground as epithermal veins'
+  do, under the soil.
+- **Volcanogenic massive sulphide** (island arc, suture, shield, orogen
+  core or old orogen; cell 1 500, 80% kept): the site's horizon is the top
+  of the highest lava bed — basalt, greenstone or amphibolite — at least
+  20 thick (`vms_floor`) with sediment on it, within 300 of the ground. A
+  column's lens is the top of its own lava bed on that horizon (within
+  30, `vms_window`), up to 12 thick at the centre and thinning to nothing
+  at the edge, 60–160 in radius: massive, ~80% sulphide at the middle —
+  sphalerite, chalcopyrite, a little galena. Where the horizon is within
+  60 of the ground the top 5 blocks over its middle are a **gossan**. The
+  first version took any lava bed, and its lenses were one flow thick in
+  a platform's cover; the floor rule keeps them on real piles.
+- **Chromite** (cell 1 500, half kept): in a suture's ophiolite, pods of
+  5 blocks in its peridotite and serpentinite; in a rift's, a plume's or
+  a flood basalt's gabbro, seams one block thick every 24 through the
+  layered body (`chromite_seam`).
+- **Kimberlite** (shields only; cell 4 000, 35% kept): a pipe 70–180
+  across at the ground, narrowing to a third of that over 700 blocks
+  (`kimberlite_taper`), from the ground down 500, through everything; its
+  top 6 blocks weathered to clay (the "yellow ground"), its tell. No
+  hollow: the heights stay the LOD's.
+- **Iron ore in banded iron** (cell 1 200, 60% kept): where banded iron
+  lies within 80 of the ground, the iron formation's blocks there become
+  magnetite (~55% at the centre): the enrichment near the surface task 1
+  left to old crust. Magnetite stands in for hematite, which has no
+  block.
+- Default world (`ore_survey`): 312 orogenic gold swarms, 39 VMS lenses,
+  59 chromite bodies, 36 kimberlite pipes, 33 iron-ore bodies; the other
+  two worlds 341/11/33/68/33 and 337/18/29/81/22. Gold is the commonest
+  lode of old crust, as on Earth; VMS the rarest.
+- Tests: the host test covers all thirteen types (gold's province, a
+  VMS block on its horizon in a thick lava bed under sediment, chromite in
+  its rock, kimberlite in a shield, iron ore in banded iron); the LOD test
+  adds a kimberlite's clay cap. The fingerprint hashes chunks at one of
+  each.
+- `cross_section` no longer fills a VMS's or a chromite body's whole host
+  with its mineral (only porphyry's had been left out): it draws the
+  blocks laid.

@@ -373,8 +373,10 @@ belongs in the milestone's retrospective.*
   assay key, `ore_map` and ore in `cross_section`. Task 2 built
   (v44–45): porphyry copper with its alteration and gossan, skarn,
   greisen and epithermal veins, on the M17 plutons; v45 also made flint
-  and pegmatite repeat with the world's lap. Next: task 3, the old
-  crust (orogenic gold, VMS, chromite, kimberlite).
+  and pegmatite repeat with the world's lap. Task 3 built (v46):
+  orogenic gold, VMS lenses, chromite, kimberlite pipes, iron ore in
+  banded iron. Next: task 4, sediments and weathering (sediment copper,
+  MVT lead–zinc, laterites).
 - **Open decision records:** ADR-0022 (relight and mesh off the frame) is
   proposed and its gate is met: the passes hold the frame thread ~320 ms
   of every sprinting second, and the 1% low is 72–77 fps against a median
