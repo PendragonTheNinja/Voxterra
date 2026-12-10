@@ -682,7 +682,14 @@ impl Elevation {
     fn fault_wall(&self, x: i64, z: i64, u: f32) -> f32 {
         let read = |k: i64| {
             let o = FAULT_NOISE_OFFSET * k;
-            self.value_noise(x + o, z - o, &self.along_strike)
+            // Wrapped: an offset column can lie past the seam, and the
+            // lattice takes canonical coordinates (version 49; before, a
+            // fault near the seam read a clamped cell there).
+            self.value_noise(
+                self.shape.canonical_x(x + o),
+                self.shape.canonical_z(z - o),
+                &self.along_strike,
+            )
         };
         let mut places = [0.0f32; RIFT_FAULTS];
         let mut throws = [0.0f32; RIFT_FAULTS];

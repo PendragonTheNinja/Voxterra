@@ -31,6 +31,8 @@ mod map;
 pub mod materials;
 pub mod ore;
 pub mod placer;
+#[cfg(test)]
+mod reach;
 pub mod tectonics;
 
 use std::cell::OnceCell;
@@ -724,7 +726,10 @@ pub enum DrainageSource {
 ///   48 — M20 task 5: placers — every exposed lode's grains carried down
 ///   the network, gold, cassiterite, garnet and black sand in the river
 ///   beds, richer toward their source.
-pub const GENERATOR_VERSION: u32 = 48;
+///   49 — a rift's fault scarps read their noise wrapped onto the world
+///   (since version 36 an offset column past the seam read a clamped
+///   cell, a jump at the seam; debug builds' lattice check caught it).
+pub const GENERATOR_VERSION: u32 = 49;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -5962,7 +5967,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (48, 0xb95e_6137_d8d2_ad5b);
+        const PINNED: (u32, u64) = (49, 0xb95e_6137_d8d2_ad5b);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

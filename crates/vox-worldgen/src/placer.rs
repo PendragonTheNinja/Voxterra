@@ -295,7 +295,7 @@ pub fn in_bed(body: Body, base: BlockId, depth: i64) -> bool {
 /// Whether a lode reaches the ground, where water can wear it: veins and
 /// pipes always do; the rest if their host is within a few blocks of it
 /// at the centre.
-fn exposed(g: &Generator, d: &Deposit) -> bool {
+pub(crate) fn exposed(g: &Generator, d: &Deposit) -> bool {
     match d.kind {
         Kind::OrogenicGold | Kind::Epithermal | Kind::Kimberlite => true,
         _ => {
