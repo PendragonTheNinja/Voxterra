@@ -713,7 +713,11 @@ pub enum DrainageSource {
 ///   greenstone and slate belts, massive sulphide lenses on an old sea
 ///   floor, chromite in ophiolites and layered gabbros, kimberlite pipes
 ///   in shields, iron ore in banded iron near the ground.
-pub const GENERATOR_VERSION: u32 = 46;
+///   47 — M20 task 4: sediments' and weathering's — copper at the base of
+///   a grey shale on redbeds, lead and zinc in dolostone's old cavities
+///   and its caves' walls, bauxite and nickel laterite on the
+///   deep-weathered plains.
+pub const GENERATOR_VERSION: u32 = 47;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -968,6 +972,7 @@ impl Generator {
         &self,
         g: &(elevation::Surface, Water),
         strata: &'a geology::Strata,
+        caves: &'a [caves::Shape],
         (x, y, z): (i64, i64, i64),
         base: BlockId,
     ) -> ore::Here<'a> {
@@ -977,6 +982,7 @@ impl Generator {
             z,
             base,
             strata,
+            caves,
             ground: g.0.height,
             body: g.1.body,
         }
@@ -1001,6 +1007,7 @@ impl Generator {
             return;
         }
         let strata = self.column_strata(&ground, pos.x, pos.z);
+        let caves = self.column_caves(&ground, pos.x, pos.z);
         let params = self.ores.params();
         let mut laid = false;
         for lz in 0..CHUNK_SIZE as u8 {
@@ -1023,7 +1030,7 @@ impl Generator {
                     let ly = (wy - y0) as u8;
                     let at = LocalPos::new(lx, ly, lz);
                     let base = chunk.get(at);
-                    let h = self.here(g, &strata[k], (wx, wy, wz), base);
+                    let h = self.here(g, &strata[k], caves, (wx, wy, wz), base);
                     if let Some(b) = ore::ore_block(here.iter().copied(), params, &h) {
                         chunk.set(at, b);
                         laid = true;
@@ -1056,7 +1063,8 @@ impl Generator {
             col.face = if cliff { face_depth(k, &height) } else { 0 };
             self.block_in(&col, wx, wy, wz, &strata[k])
         };
-        let here = self.here(&ground.cells[k], &strata[k], (wx, wy, wz), base);
+        let caves = self.column_caves(&ground, wx >> 5, wz >> 5);
+        let here = self.here(&ground.cells[k], &strata[k], caves, (wx, wy, wz), base);
         ore::deposit_of(
             self.column_ores(&ground, wx >> 5, wz >> 5),
             self.ores.params(),
@@ -2443,7 +2451,8 @@ impl Generator {
             return b;
         }
         let base = self.block_in(&col, wx, wy, wz, &strata[k]);
-        let here = self.here(&ground.cells[k], &strata[k], (wx, wy, wz), base);
+        let caves = self.column_caves(&ground, wx >> 5, wz >> 5);
+        let here = self.here(&ground.cells[k], &strata[k], caves, (wx, wy, wz), base);
         ore::ore_block(
             self.column_ores(&ground, wx >> 5, wz >> 5),
             self.ores.params(),
@@ -2816,7 +2825,10 @@ impl Generator {
                         self.ores
                             .near(self, origin_x, origin_z, origin_x + span, origin_z + span)
                     });
-                    let here = self.here(&(col.surface, col.water), strata, (x, h, z), tops[at]);
+                    // No cave's walls reach the ground (ADR-0032 §6: what an
+                    // indicator is, the LOD sees without the caves).
+                    let here =
+                        self.here(&(col.surface, col.water), strata, &[], (x, h, z), tops[at]);
                     if let Some(b) = ore::ore_block(ores, self.ores.params(), &here) {
                         tops[at] = b;
                     }
@@ -5745,6 +5757,9 @@ mod tests {
             (ore::Kind::Chromite, 37_392, 525),
             (ore::Kind::Kimberlite, 47_087, 2_746),
             (ore::Kind::IronFormation, 139_368, 53_448),
+            (ore::Kind::SedimentCopper, 34_967, 4_690),
+            (ore::Kind::Mvt, 73_133, 106_095),
+            (ore::Kind::Laterite, 33_002, 3_130),
         ] {
             let near = g
                 .ores
@@ -5841,7 +5856,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (46, 0xb332_d7f7_f5cc_61c6);
+        const PINNED: (u32, u64) = (47, 0x7eec_6941_7d82_2083);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

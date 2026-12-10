@@ -147,6 +147,11 @@ every surface block; nothing else in the LOD changes.
   sea-floor horizon, chromite whether it is an ophiolite's pods or a
   layered gabbro's seams. A kimberlite pipe's tell is clay at its top,
   not a hollow, so §6's heights are untouched.
+- **Task 4 (version 47).** The ore sees the chunk's cave shapes, so
+  lead–zinc can line M19's caves in dolostone; it also fills a lattice of
+  old cavities of its own, since the platforms' caves are mostly in
+  limestone over the dolostone. The LOD's tops are judged without caves:
+  MVT never comes within 2 blocks of the ground.
 
 ## Owner's decision on ore storage (2026-12-09)
 

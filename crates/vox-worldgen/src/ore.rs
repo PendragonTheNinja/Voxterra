@@ -19,12 +19,16 @@
 //! Task 2's lie round M17's plutons; task 3's in old crust — gold veins in
 //! greenstone and slate belts, massive sulphide lenses on an old sea
 //! floor, chromite in ophiolites and layered gabbros, kimberlite pipes
-//! through the oldest cratons, and iron ore in banded iron.
+//! through the oldest cratons, and iron ore in banded iron. Task 4's in
+//! sediments and weathering: copper at the base of a grey shale on
+//! redbeds, lead and zinc in the walls of dolostone's caves, and laterite
+//! on the deep-weathered plains.
 
 use vox_core::registry as r;
 use vox_core::{BlockId, SEA_LEVEL_BLOCKS, WorldShape};
 
 use crate::Generator;
+use crate::caves::{Part, Shape};
 use crate::drainage::Body;
 use crate::elevation::mix64;
 use crate::geology::{self, Province, Strata};
@@ -73,10 +77,22 @@ pub enum Kind {
     /// Banded iron leached of its chert near the ground, left as ore (the
     /// Pilbara, the Mesabi).
     IronFormation,
+    /// Copper sulphide in the first blocks of a grey shale laid on desert
+    /// redbeds, one bed thick for kilometres (the Kupferschiefer, the
+    /// Zambian Copperbelt); malachite where it crops out.
+    SedimentCopper,
+    /// Galena and sphalerite lining the cavities a basin's brines opened
+    /// in dolostone (Mississippi Valley, Pine Point): here, the walls of
+    /// M19's caves.
+    Mvt,
+    /// The red-earth crust of a deep-weathered plain: bauxite over
+    /// granite, gneiss, shale and basalt; over peridotite, nickel —
+    /// garnierite under a limonite cap (Weipa, New Caledonia).
+    Laterite,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 13] = [
+    pub const ALL: [Kind; 16] = [
         Kind::NativeCopper,
         Kind::BogIron,
         Kind::Potash,
@@ -90,6 +106,9 @@ impl Kind {
         Kind::Chromite,
         Kind::Kimberlite,
         Kind::IronFormation,
+        Kind::SedimentCopper,
+        Kind::Mvt,
+        Kind::Laterite,
     ];
 
     /// Whether a type is placed by M17's plutons rather than a lattice of
@@ -117,6 +136,9 @@ impl Kind {
             Kind::Chromite => "chromite",
             Kind::Kimberlite => "kimberlite pipe",
             Kind::IronFormation => "iron ore in banded iron",
+            Kind::SedimentCopper => "sediment-hosted copper",
+            Kind::Mvt => "lead-zinc in dolostone (MVT)",
+            Kind::Laterite => "laterite (bauxite, nickel)",
         }
     }
 
@@ -137,6 +159,9 @@ impl Kind {
             Kind::Chromite => 300,
             Kind::Kimberlite => 500,
             Kind::IronFormation => 80,
+            Kind::SedimentCopper => 400,
+            Kind::Mvt => 300,
+            Kind::Laterite => 8,
         }
     }
 
@@ -178,6 +203,10 @@ pub struct Params {
     pub chromite: Lattice,
     pub kimberlite: Lattice,
     pub iron_formation: Lattice,
+    /// Sediments' and weathering's (task 4).
+    pub sediment_copper: Lattice,
+    pub mvt: Lattice,
+    pub laterite: Lattice,
     /// Native copper: a flood basalt's flows are this thick (least, most),
     /// and the top this many blocks of each is vesicular, the ore's host.
     pub flow: (i64, i64),
@@ -208,7 +237,7 @@ pub struct Params {
     pub greisen_span: (f64, f64),
     /// VMS: the lens's thickness at its centre, and how far from its
     /// horizon at the site a column's own sea floor may lie and still be
-    /// the same horizon.
+    /// the same horizon (sediment copper's shale base too).
     pub vms_thick: f64,
     pub vms_window: i64,
     /// The least thickness of the lava bed under it: a pile of pillows,
@@ -220,6 +249,19 @@ pub struct Params {
     /// width at the ground, and the depth of its weathered top (clay).
     pub kimberlite_taper: f64,
     pub yellow_ground: i64,
+    /// Sediment copper: how many blocks at the base of the shale.
+    pub copper_shale: i64,
+    /// MVT: how far into a cave's wall the ore reaches, blocks; how far
+    /// under the top of a dolostone bed the old cavities lie, and their
+    /// lattice's cell (one cavity in a cell, at most).
+    pub mvt_wall: f64,
+    pub mvt_manto: i64,
+    pub cavity: i64,
+    /// Laterite: the least weathering weight (M15) at its site, the
+    /// profile's depth, and its iron cap over nickel.
+    pub weathered: f32,
+    pub laterite_depth: i64,
+    pub laterite_cap: i64,
 }
 
 impl Default for Params {
@@ -303,6 +345,24 @@ impl Default for Params {
                 radius: (150.0, 400.0),
                 grade: 0.55,
             },
+            sediment_copper: Lattice {
+                cell: 4_000,
+                share: 0.6,
+                radius: (700.0, 1_800.0),
+                grade: 0.2,
+            },
+            mvt: Lattice {
+                cell: 2_000,
+                share: 0.8,
+                radius: (300.0, 700.0),
+                grade: 0.35,
+            },
+            laterite: Lattice {
+                cell: 2_000,
+                share: 0.6,
+                radius: (400.0, 1_000.0),
+                grade: 0.7,
+            },
             flow: (8, 16),
             flow_top: 2,
             stain: 0.35,
@@ -324,6 +384,13 @@ impl Default for Params {
             chromite_seam: 24,
             kimberlite_taper: 700.0,
             yellow_ground: 6,
+            copper_shale: 2,
+            mvt_wall: 2.0,
+            mvt_manto: 30,
+            cavity: 8,
+            weathered: 0.5,
+            laterite_depth: 8,
+            laterite_cap: 2,
         }
     }
 }
@@ -352,7 +419,8 @@ pub struct Deposit {
     pub spacing: f64,
     pub thick: f64,
     pub veins: i64,
-    /// VMS: the height of its sea-floor horizon at the site.
+    /// VMS: the height of its sea-floor horizon at the site; sediment
+    /// copper: of the shale's base over the redbeds.
     pub level: i64,
     /// Chromite: in a layered gabbro's seams rather than an ophiolite's
     /// pods.
@@ -418,6 +486,8 @@ pub struct Here<'a> {
     /// The block the generator made there before any ore.
     pub base: BlockId,
     pub strata: &'a Strata,
+    /// The caves that reach its chunk column (M19), before they are cut.
+    pub caves: &'a [Shape],
     /// The column's ground and its water.
     pub ground: i64,
     pub body: Body,
@@ -439,6 +509,9 @@ pub fn mineral(kind: Kind) -> BlockId {
         Kind::Chromite => r::CHROMITE,
         Kind::Kimberlite => r::KIMBERLITE,
         Kind::IronFormation => r::MAGNETITE,
+        Kind::SedimentCopper => r::CHALCOPYRITE,
+        Kind::Mvt => r::GALENA,
+        Kind::Laterite => r::BAUXITE,
     }
 }
 
@@ -539,6 +612,53 @@ pub fn deposit_of<'a>(
 /// The old sea floor's lavas a massive sulphide lens lies on.
 fn mafic(b: BlockId) -> bool {
     matches!(b, r::BASALT | r::GREENSTONE | r::AMPHIBOLITE)
+}
+
+/// Rock that weathers to bauxite: aluminous, not quartz sand or lime.
+fn aluminous(b: BlockId) -> bool {
+    matches!(
+        b,
+        r::GRANITE
+            | r::GRANODIORITE
+            | r::DIORITE
+            | r::GNEISS
+            | r::SCHIST
+            | r::MIGMATITE
+            | r::SHALE
+            | r::FOSSIL_SHALE
+            | r::SLATE
+            | r::PHYLLITE
+            | r::SILTSTONE
+            | r::BASALT
+            | r::GABBRO
+            | r::DOLERITE
+            | r::AMPHIBOLITE
+            | r::GREENSTONE
+            | r::ANDESITE
+            | r::CLAY
+    )
+}
+
+/// The rock a laterite's column weathered from: under its profile.
+fn parent(p: &Params, h: &Here) -> BlockId {
+    h.strata.rock(h.ground - p.laterite_depth)
+}
+
+/// Whether a block is in the wall of a dissolved cave, within `wall`
+/// of its shape but not in it.
+fn in_cave_wall(caves: &[Shape], x: i64, y: i64, z: i64, wall: f64) -> bool {
+    let p = [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
+    caves.iter().any(|s| {
+        matches!(
+            s.part,
+            Part::Passage | Part::Chamber | Part::Shaft | Part::Spring
+        ) && Shape {
+            rh: s.rh + wall,
+            rv: s.rv + wall,
+            ..*s
+        }
+        .contains(p)
+    })
 }
 
 /// A hash in `[0, 1)` of a block and a deposit.
@@ -671,6 +791,39 @@ fn in_host(d: &Deposit, p: &Params, h: &Here) -> bool {
             reach < 1.0 - 0.67 * (depth / p.kimberlite_taper).min(1.0)
         }
         Kind::IronFormation => h.base == r::BANDED_IRON,
+        Kind::SedimentCopper => {
+            if !matches!(h.base, r::SHALE | r::FOSSIL_SHALE) {
+                return false;
+            }
+            // The first blocks of the shale, laid on the redbeds.
+            // One horizon: the site's, where the sea first flooded the
+            // desert.
+            let (bottom, _) = h.strata.bed(h.y);
+            bottom != i64::MIN
+                && (bottom - d.level).abs() <= p.vms_window
+                && h.y < bottom + p.copper_shale
+                && h.strata.rock(bottom - 1) == r::RED_SANDSTONE
+        }
+        Kind::Mvt => {
+            if h.base != r::DOLOSTONE || h.strata.rock(h.y) != r::DOLOSTONE || h.y >= h.ground - 2 {
+                return false;
+            }
+            // Under the bed's top, where the brines ponded beneath its cap;
+            // or in the wall of a cave the water has since reopened.
+            let (_, top) = h.strata.bed(h.y);
+            (top != i64::MAX && h.y > top - p.mvt_manto)
+                || in_cave_wall(h.caves, h.x, h.y, h.z, p.mvt_wall)
+        }
+        Kind::Laterite => {
+            if h.y <= h.ground - p.laterite_depth
+                || !crust(h.base)
+                || !matches!(h.body, Body::Dry | Body::Floodplain)
+            {
+                return false;
+            }
+            let rock = parent(p, h);
+            aluminous(rock) || matches!(rock, r::PERIDOTITE | r::SERPENTINITE)
+        }
     }
 }
 
@@ -768,6 +921,51 @@ fn body(d: &Deposit, p: &Params, h: &Here, reach: f64) -> Option<BlockId> {
             r::KIMBERLITE
         }),
         Kind::IronFormation => (roll < d.grade_at(reach)).then_some(r::MAGNETITE),
+        Kind::SedimentCopper if h.y >= h.ground - 1 && roll < p.stain * (1.0 - reach) => {
+            Some(r::MALACHITE)
+        }
+        Kind::SedimentCopper => (roll < d.grade_at(reach)).then_some(r::CHALCOPYRITE),
+        Kind::Mvt => {
+            let g = d.grade_at(reach);
+            let (dx, dz) = (h.x - d.x.floor() as i64, h.z - d.z.floor() as i64);
+            let wall = in_cave_wall(h.caves, h.x, h.y, h.z, p.mvt_wall);
+            // An old cavity, filled: one round pocket in a cell at most.
+            let c = p.cavity;
+            let (i, j, k) = (dx.div_euclid(c), h.y.div_euclid(c), dz.div_euclid(c));
+            let u = |n: u64| hash3(i, j, k, d.id ^ 0x3A7 ^ n.wrapping_mul(0x9E37_79B9));
+            let filled = u(0) < g && {
+                let rad = 1.5 + 2.0 * u(1);
+                let span = c as f64 - 2.0 * rad;
+                let centre = [
+                    (i * c) as f64 + rad + span * u(2),
+                    (j * c) as f64 + rad + span * u(3),
+                    (k * c) as f64 + rad + span * u(4),
+                ];
+                let q = [dx as f64 + 0.5, h.y as f64 + 0.5, dz as f64 + 0.5];
+                (0..3).map(|n| (q[n] - centre[n]).powi(2)).sum::<f64>() <= rad * rad
+            };
+            ((wall && roll < g) || (filled && roll < 0.85)).then_some(if roll < 0.35 {
+                r::GALENA
+            } else {
+                r::SPHALERITE
+            })
+        }
+        Kind::Laterite => {
+            // A crust: whole near the middle, patchy toward the edge.
+            let g = d.grade * (1.0 - reach * reach * reach);
+            if roll >= g {
+                return None;
+            }
+            Some(if matches!(parent(p, h), r::PERIDOTITE | r::SERPENTINITE) {
+                if h.y > h.ground - p.laterite_cap {
+                    r::LIMONITE
+                } else {
+                    r::GARNIERITE
+                }
+            } else {
+                r::BAUXITE
+            })
+        }
     }
 }
 
@@ -848,6 +1046,9 @@ impl Ores {
             Kind::Chromite => &self.params.chromite,
             Kind::Kimberlite => &self.params.kimberlite,
             Kind::IronFormation => &self.params.iron_formation,
+            Kind::SedimentCopper => &self.params.sediment_copper,
+            Kind::Mvt => &self.params.mvt,
+            Kind::Laterite => &self.params.laterite,
         }
     }
 
@@ -1326,6 +1527,56 @@ impl Ores {
                     });
                 iron
             }
+            Kind::SedimentCopper => {
+                let h = g.surface_height(x, z);
+                if h <= SEA_LEVEL_BLOCKS {
+                    return None;
+                }
+                // Grey shale straight on redbeds: a desert basin the sea
+                // flooded.
+                let strata = g.geology().strata(g.elevation(), x, z);
+                let mut above = r::AIR;
+                let mut level = None;
+                strata.runs(h - kind.depth(), h, |_, high, rock| {
+                    if level.is_none()
+                        && rock == r::RED_SANDSTONE
+                        && matches!(above, r::SHALE | r::FOSSIL_SHALE)
+                    {
+                        // The shale's first block, over the redbeds' top.
+                        level = Some(strata.bed(high).1 + 1);
+                    }
+                    above = rock;
+                });
+                return level.map(|level| Site { level, ..plain });
+            }
+            Kind::Mvt => {
+                // A basin's carbonate platform, its brines driven out of
+                // the basin beside it.
+                if !matches!(
+                    g.province(x, z),
+                    Province::Platform
+                        | Province::IntracratonicBasin
+                        | Province::ForelandBasin
+                        | Province::PassiveMargin
+                ) {
+                    return None;
+                }
+                let h = g.surface_height(x, z);
+                if h <= SEA_LEVEL_BLOCKS {
+                    return None;
+                }
+                let mut dolostone = false;
+                g.geology()
+                    .strata(g.elevation(), x, z)
+                    .runs(h - kind.depth(), h, |_, _, rock| {
+                        dolostone |= rock == r::DOLOSTONE;
+                    });
+                dolostone
+            }
+            Kind::Laterite => {
+                g.surface_height(x, z) > SEA_LEVEL_BLOCKS
+                    && g.processes(x, z).weathering >= self.params.weathered
+            }
             Kind::Clinker => {
                 let h = g.surface_height(x, z);
                 if h <= SEA_LEVEL_BLOCKS {
@@ -1376,6 +1627,9 @@ mod tests {
             Kind::Chromite => (37_392, 525),
             Kind::Kimberlite => (47_087, 2_746),
             Kind::IronFormation => (139_368, 53_448),
+            Kind::SedimentCopper => (34_967, 4_690),
+            Kind::Mvt => (73_133, 106_095),
+            Kind::Laterite => (33_002, 3_130),
         };
         let found = g
             .ores
@@ -1407,6 +1661,9 @@ mod tests {
             Kind::Chromite => &[r::CHROMITE],
             Kind::Kimberlite => &[r::KIMBERLITE],
             Kind::IronFormation => &[r::MAGNETITE],
+            Kind::SedimentCopper => &[r::CHALCOPYRITE, r::MALACHITE],
+            Kind::Mvt => &[r::GALENA, r::SPHALERITE],
+            Kind::Laterite => &[r::BAUXITE, r::GARNIERITE],
         }
     }
 
@@ -1513,6 +1770,40 @@ mod tests {
                         Kind::IronFormation => {
                             assert_eq!(strata.rock(y), r::BANDED_IRON, "({x}, {y}, {z})")
                         }
+                        Kind::SedimentCopper => {
+                            assert!(
+                                matches!(strata.rock(y), r::SHALE | r::FOSSIL_SHALE),
+                                "({x}, {y}, {z})"
+                            );
+                            let (bottom, _) = strata.bed(y);
+                            assert!(y < bottom + p.copper_shale, "({x}, {y}, {z})");
+                            assert!((bottom - d.level).abs() <= p.vms_window, "({x}, {y}, {z})");
+                            assert_eq!(strata.rock(bottom - 1), r::RED_SANDSTONE);
+                        }
+                        Kind::Mvt => {
+                            assert_eq!(strata.rock(y), r::DOLOSTONE, "({x}, {y}, {z})");
+                            assert!(
+                                matches!(
+                                    g.province(d.x as i64, d.z as i64),
+                                    Province::Platform
+                                        | Province::IntracratonicBasin
+                                        | Province::ForelandBasin
+                                        | Province::PassiveMargin
+                                ),
+                                "({x}, {y}, {z})"
+                            );
+                            assert!(
+                                g.cave_at(x, y, z).is_none(),
+                                "({x}, {y}, {z}) is open cave, not wall"
+                            );
+                        }
+                        Kind::Laterite => {
+                            assert!(y > s.height - p.laterite_depth, "({x}, {y}, {z})");
+                            assert!(
+                                g.processes(d.x as i64, d.z as i64).weathering >= p.weathered,
+                                "({x}, {y}, {z})"
+                            );
+                        }
                         // Round intrusions: the pluton of the right kind
                         // in the right province.
                         _ => {
@@ -1586,6 +1877,8 @@ mod tests {
             Kind::Porphyry,
             Kind::Epithermal,
             Kind::Kimberlite,
+            Kind::Laterite,
+            Kind::SedimentCopper,
         ] {
             let d = one_of(&g, kind);
             let (ox, oz) = (((d.x as i64) >> 5) << 5, ((d.z as i64) >> 5) << 5);
@@ -1640,7 +1933,7 @@ mod tests {
                 let of: Vec<&Deposit> = deposits.iter().filter(|d| d.kind == k).collect();
                 let first: Vec<(i64, i64)> = of
                     .iter()
-                    .take(6)
+                    .take(8)
                     .map(|d| (d.x as i64, d.z as i64))
                     .collect();
                 println!("  {:<36} {:>6}  e.g. {first:?}", k.name(), of.len());

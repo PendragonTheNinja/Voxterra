@@ -2461,6 +2461,7 @@ mod geology_map {
                         z,
                         base: units.at(wy).rock,
                         strata: &strata,
+                        caves: &caves,
                         ground: ground[i],
                         body,
                     };
@@ -2473,6 +2474,7 @@ mod geology_map {
                                     crate::ore::Kind::Porphyry
                                         | crate::ore::Kind::Vms
                                         | crate::ore::Kind::Chromite
+                                        | crate::ore::Kind::Mvt
                                 )
                             })
                             .map(|(k, _)| crate::ore::mineral(k))

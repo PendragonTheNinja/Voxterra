@@ -348,3 +348,43 @@ its site (`ore::Params`):
   column 3.52 ms against 3.27 (+8%, all three tasks' ore together, within
   criterion 9's ~10%); karst columns, LOD nodes and world creation
   unchanged within the runs' spread.
+
+## Task 4 as built (2026-12-10, `GENERATOR_VERSION` 47)
+
+- **Sediment-hosted copper** (cell 4 000, 60% kept; bodies 700–1 800 in
+  radius): where grey shale lies straight on red sandstone — a desert
+  basin the sea flooded — within 400 of the ground. The site's horizon is
+  the highest such contact; a column's ore is the first two blocks
+  (`copper_shale`) of its shale on that horizon (within 30), chalcopyrite
+  ~20% at the centre, malachite where the bed meets the air. The first
+  version took every contact in the stack, a copper bed in every cycle;
+  one horizon is the Kupferschiefer's.
+- **Lead–zinc in dolostone (MVT)** (platform, intracratonic or foreland
+  basin, passive margin, dolostone within 300 of the ground; cell 2 000,
+  80% kept; 300–700 in radius): galena and sphalerite in the dolostone's
+  **old cavities** — round pockets of 1.5–3.5 blocks, one at most in a
+  cell of 8 — in the top 30 blocks of a dolostone bed, under its cap
+  (`mvt_manto`); and lining the walls of M19's caves, 2 blocks deep,
+  wherever they cut the deposit's dolostone (the chunk's cave shapes are
+  passed to the ore, `ore::Here::caves`). The first version laid ore only
+  in cave walls: the platforms' caves are cut in their limestone, the
+  dolostone lying deeper, and none of eight deposits had a block. The
+  spec's "filling old solution cavities" is therefore the old cavities'
+  lattice, with M19's caves the young ones reopened beside them.
+- **Laterite** (any site whose M15 weathering weight is at least 0.5;
+  cell 2 000, 60% kept; 400–1 000 in radius): the top 8 blocks of dry
+  ground over aluminous rock (granite, gneiss, schist, shale, slate,
+  basalt, gabbro…) are **bauxite**, ~70% at the centre; over peridotite
+  or serpentinite, **garnierite** under a 2-block **limonite** cap
+  (nickel laterite). Never under water, a wetland or a lake. Its top is
+  the LOD's (criterion 7, tested).
+- Default world (`ore_survey`): 252 copper-shale bodies, 77 MVT bodies,
+  193 laterites; the other two 191/9/245 and 198/110/274.
+- Tests: the host test covers all sixteen types (copper on its horizon at
+  the base of shale on redbeds; MVT in dolostone, in its province, never
+  in open cave; laterite within its depth on a weathering plain); the LOD
+  test adds laterite and copper outcrops. The fingerprint hashes a chunk
+  of each.
+- **For the owner:** bauxite's interim colour is close to red sandstone's
+  and the laterite barely shows in a section; worth a different colour
+  when the ore blocks get textures.
