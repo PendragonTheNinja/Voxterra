@@ -2457,7 +2457,8 @@ mod geology_map {
         for (i, &(x, z)) in samples.iter().enumerate() {
             let units = g.units(x, z);
             let strata = g.geology().strata(g.elevation(), x, z);
-            let body = g.ground(x, z).1.body;
+            let (surf, water) = g.ground(x, z);
+            let (body, bare) = (water.body, surf.rock || surf.crust_depth > 0);
             let prov = super::geology_map::province_rgb(units.province);
             let table = g.water_table(x, z);
             let (px_, pz_) = (x as f64 + 0.5, z as f64 + 0.5);
@@ -2501,6 +2502,7 @@ mod geology_map {
                         caves: &caves,
                         ground: ground[i],
                         body,
+                        bare,
                     };
                     let params = g.ores.params();
                     crate::ore::ore_block(&ores, params, &here).or_else(|| {

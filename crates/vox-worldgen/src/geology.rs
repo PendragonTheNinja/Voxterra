@@ -456,9 +456,18 @@ impl Strata {
 }
 
 /// Rocks whose blocks [`rock_at`] varies within them: flint in chalk,
+/// chert in limestone and dolostone,
 /// veins in a pegmatite shell.
 pub fn speckled(rock: BlockId) -> bool {
-    matches!(rock, r::CHALK | r::FOSSIL_CHALK | r::PEGMATITE)
+    matches!(
+        rock,
+        r::CHALK
+            | r::FOSSIL_CHALK
+            | r::PEGMATITE
+            | r::LIMESTONE
+            | r::FOSSIL_LIMESTONE
+            | r::DOLOSTONE
+    )
 }
 
 /// Whether a rock is clastic — made of grains washed or blown together:
@@ -483,6 +492,11 @@ pub fn rock_at(strata: &Strata, x: i64, wy: i64, z: i64) -> BlockId {
     let rock = strata.rock(wy);
     if (rock == r::CHALK || rock == r::FOSSIL_CHALK) && flint(x, wy, z) {
         r::FLINT
+    } else if matches!(rock, r::LIMESTONE | r::FOSSIL_LIMESTONE | r::DOLOSTONE) && chert(x, wy, z) {
+        // Chert nodules, as flint in chalk but sparser: silica from
+        // sponges and plankton gathered along the bedding of most
+        // limestones (M20 task 6: the commonest tool stone there is).
+        r::CHERT
     } else if rock == r::PEGMATITE && !vein(x, wy, z) {
         // A granite's shell is granite, with pegmatite in pods through it.
         r::GRANITE
@@ -520,6 +534,38 @@ fn flint(x: i64, wy: i64, z: i64) -> bool {
 }
 
 const FLINT_BAND: i64 = 5;
+
+/// Whether a block of limestone or dolostone holds a chert nodule: every
+/// [`CHERT_BAND`]th level, one 2×2 cell in eight.
+fn chert(x: i64, wy: i64, z: i64) -> bool {
+    if wy.rem_euclid(CHERT_BAND) != 2 {
+        return false;
+    }
+    let (x, z) = (tile(x), tile(z));
+    let h = mix64(
+        (x >> 1) as u64
+            ^ ((z >> 1) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ (wy as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+            ^ 0xC4E7,
+    );
+    h.is_multiple_of(8)
+}
+
+const CHERT_BAND: i64 = 6;
+
+/// Whether a block of gravel or till is a cobble of chert or flint: the
+/// hardest stone a river or a glacier carries survives the furthest, and
+/// every gravel bar holds some (M20 task 6), one block in sixteen.
+pub fn cobble(x: i64, wy: i64, z: i64) -> bool {
+    let (x, z) = (tile(x), tile(z));
+    let h = mix64(
+        x as u64
+            ^ (z as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ (wy as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+            ^ 0xC0BB,
+    );
+    h.is_multiple_of(16)
+}
 
 /// A coordinate within the world-size quantum: every world's width is a
 /// multiple of it, so a block-scale speckle hashed from it is the same on

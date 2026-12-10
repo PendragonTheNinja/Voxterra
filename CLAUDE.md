@@ -378,8 +378,14 @@ belongs in the milestone's retrospective.*
   banded iron. Task 4 built (v47): copper shale on redbeds, lead–zinc
   in dolostone, bauxite and nickel laterite. Task 5 built (v48):
   placers down the network (gold, cassiterite, garnet, black sand in
-  river beds) and the **U** pan key. Next: task 6, the reach guarantee,
-  every world, the gallery and the retrospective draft.
+  river beds) and the **U** pan key. Task 6 under way (v49–50): a
+  seam fix in fault scarps (v36's), two older tests task 4 had broken,
+  and the reach guarantee as a ballpark (owner, 2026-12-10: each need
+  within twice its ceiling; a first metal is no longer a Stone-Age
+  need), met with real common sources — chert nodules in limestone,
+  chert cobbles in gravel and till, overbank clay — and more greisen
+  and porphyry. Still to do: every world, cost against M19, the gallery
+  and the retrospective draft.
 - **Open decision records:** ADR-0022 (relight and mesh off the frame) is
   proposed and its gate is met: the passes hold the frame thread ~320 ms
   of every sprinting second, and the 1% low is 72–77 fps against a median
@@ -398,7 +404,9 @@ belongs in the milestone's retrospective.*
   phase 2.
 - **Starting a new session:** clone fresh, confirm `git log` (and any
   unmerged session branch) holds the commits this section names, and run
-  the tests. Expect vox-core 311, vox-mesh 76, vox-worldgen 191,
+  the tests **in the dev profile** (`cargo test`; debug assertions caught
+  a seam bug six versions of release runs had missed). Expect vox-core
+  311, vox-mesh 76, vox-worldgen 193,
   vox-render 21 and vox-app 21 passing. The ignored
   `every_biome_in_every_world` and `every_landform_in_every_world` run in
   release, about 14 minutes together. Then start the first unchecked item.

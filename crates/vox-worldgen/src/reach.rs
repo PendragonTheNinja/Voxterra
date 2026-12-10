@@ -23,12 +23,11 @@ pub(crate) const SPRINT_PER_MIN: f64 = 5.612 * 60.0;
 /// What a player needs, by the stage that needs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Need {
-    /// Stone to knap: flint in chalk, chert, obsidian.
+    /// Stone to knap: flint in chalk, chert (beds, nodules in limestone,
+    /// cobbles in gravel and till), obsidian.
     ToolStone,
     /// Clay, for pots and moulds.
     Clay,
-    /// A first metal without a furnace: native copper or bog iron.
-    FirstMetal,
     Copper,
     Tin,
     Iron,
@@ -41,10 +40,9 @@ pub(crate) enum Need {
 }
 
 impl Need {
-    pub(crate) const ALL: [Need; 10] = [
+    pub(crate) const ALL: [Need; 9] = [
         Need::ToolStone,
         Need::Clay,
-        Need::FirstMetal,
         Need::Copper,
         Need::Tin,
         Need::Iron,
@@ -54,10 +52,12 @@ impl Need {
         Need::Industrial,
     ];
 
-    /// The ceiling, in minutes of ground sprint (§13).
+    /// The ceiling, in minutes of ground sprint (§13). A first metal
+    /// (native copper, bog iron) is not a Stone-Age need (owner,
+    /// 2026-12-10): it counts toward copper and iron.
     pub(crate) fn minutes(self) -> f64 {
         match self {
-            Need::ToolStone | Need::Clay | Need::FirstMetal => 10.0,
+            Need::ToolStone | Need::Clay => 10.0,
             Need::Copper | Need::Tin => 45.0,
             Need::Iron | Need::Coal => 60.0,
             Need::Gold | Need::Gems | Need::Industrial => 180.0,
@@ -68,7 +68,6 @@ impl Need {
     fn kinds(self) -> &'static [Kind] {
         match self {
             Need::ToolStone | Need::Clay => &[],
-            Need::FirstMetal => &[Kind::NativeCopper, Kind::BogIron],
             Need::Copper => &[
                 Kind::NativeCopper,
                 Kind::Porphyry,
@@ -98,7 +97,15 @@ impl Need {
     /// The strata that serve it, within [`DIG`] of the ground.
     fn rocks(self) -> &'static [BlockId] {
         match self {
-            Need::ToolStone => &[r::CHALK, r::FOSSIL_CHALK, r::CHERT, r::OBSIDIAN],
+            Need::ToolStone => &[
+                r::CHALK,
+                r::FOSSIL_CHALK,
+                r::CHERT,
+                r::OBSIDIAN,
+                r::LIMESTONE,
+                r::FOSSIL_LIMESTONE,
+                r::DOLOSTONE,
+            ],
             Need::Clay => &[r::CLAY],
             Need::Coal => &[r::COAL, r::FOSSIL_COAL],
             _ => &[],
@@ -181,10 +188,32 @@ pub(crate) fn nearest(g: &Generator, need: Need, x: i64, z: i64, limit: i64) -> 
 
 /// Whether a column holds a stratum source of `need` within reach.
 fn holds(g: &Generator, need: Need, x: i64, z: i64) -> bool {
-    if need == Need::Clay {
-        let d = g.drainage();
-        let (i, j) = d.cell_of(x, z);
-        if d.is_lake(i, j) {
+    // The soil's own: overbank and lake clay, cobbles in gravel and till.
+    if matches!(need, Need::Clay | Need::ToolStone) {
+        use crate::biome::{Biome, Drift};
+        let col = g.column(x, z);
+        let soil = match need {
+            Need::Clay => matches!(
+                col.biome,
+                Biome::Floodplain
+                    | Biome::Marsh
+                    | Biome::Swamp
+                    | Biome::Lake
+                    | Biome::TropicalRainforest
+            ),
+            _ => {
+                col.drift == Drift::Till
+                    || matches!(
+                        col.water.body,
+                        crate::Body::River(crate::drainage::Bed::Gravel)
+                    )
+                    || matches!(
+                        col.biome,
+                        Biome::Floodplain | Biome::ShingleBeach | Biome::ColdDesert | Biome::River
+                    )
+            }
+        };
+        if soil {
             return true;
         }
     }
@@ -221,12 +250,18 @@ mod tests {
         out
     }
 
-    /// Prints the nearest of every need from spawns over several worlds,
-    /// in minutes of ground sprint, against each need's ceiling. Release:
-    /// `cargo test -p vox-worldgen --release reach_survey -- --ignored --nocapture`.
+    /// The reach guarantee (M20 criterion 6), held to a ballpark: from
+    /// every spawn tried, each need within twice its ceiling (the
+    /// Stone-Age needs within one and a half), and prints the nearest of
+    /// each in minutes of ground sprint. The ceilings are a ballpark, not
+    /// a contract (owner, 2026-12-10: "if we are even hitting relatively
+    /// ballpark numbers, that's fine"; travel will be faster). Release,
+    /// a few minutes:
+    /// `cargo test -p vox-worldgen --release reach_guarantee -- --ignored --nocapture`.
     #[test]
     #[ignore]
-    fn reach_survey() {
+    fn reach_guarantee() {
+        let mut failures = Vec::new();
         for seed in 0..3u64 {
             let g = Generator::new(
                 seed.wrapping_mul(0x0051_7CC1_B727) ^ 0x000B_103E,
@@ -267,7 +302,16 @@ mod tests {
                     need.minutes(),
                     misses[n]
                 );
+                let slack = if need.minutes() <= 10.0 { 1.5 } else { 2.0 };
+                if worst[n] > need.minutes() * slack {
+                    failures.push(format!(
+                        "seed {:#x}: {need:?} {:.0} min",
+                        g.seed(),
+                        worst[n]
+                    ));
+                }
             }
         }
+        assert!(failures.is_empty(), "beyond the ballpark: {failures:?}");
     }
 }

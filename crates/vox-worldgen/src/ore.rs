@@ -293,7 +293,7 @@ impl Default for Params {
             },
             porphyry: Lattice {
                 cell: 0,
-                share: 0.35,
+                share: 0.6,
                 radius: (75.0, 200.0),
                 grade: 0.05,
             },
@@ -305,7 +305,7 @@ impl Default for Params {
             },
             greisen: Lattice {
                 cell: 0,
-                share: 0.5,
+                share: 1.0,
                 radius: (100.0, 250.0),
                 grade: 0.15,
             },
@@ -491,6 +491,9 @@ pub struct Here<'a> {
     /// The column's ground and its water.
     pub ground: i64,
     pub body: Body,
+    /// The ground is bare: rock standing out of its soil (an inselberg,
+    /// a tor) or a spring's own deposit. No soil, so no weathering crust.
+    pub bare: bool,
 }
 
 /// The mineral a type is known by: its colour on maps and in sections.
@@ -674,6 +677,11 @@ fn hash3(x: i64, y: i64, z: i64, id: u64) -> f64 {
 /// Whether the block is the part of its column a deposit's body takes:
 /// the host, before the grade is rolled.
 fn in_host(d: &Deposit, p: &Params, h: &Here) -> bool {
+    // A spring's apron is laid after every ore body under it, and holds
+    // none (M17's deposit, not a host).
+    if matches!(h.base, r::TRAVERTINE | r::SINTER | r::SULPHUR) {
+        return false;
+    }
     match d.kind {
         Kind::NativeCopper => {
             if h.base != r::BASALT || h.strata.rock(h.y) != r::BASALT {
@@ -816,6 +824,7 @@ fn in_host(d: &Deposit, p: &Params, h: &Here) -> bool {
         }
         Kind::Laterite => {
             if h.y <= h.ground - p.laterite_depth
+                || h.bare
                 || !crust(h.base)
                 || !matches!(h.body, Body::Dry | Body::Floodplain)
             {

@@ -158,6 +158,13 @@ every surface block; nothing else in the LOD changes.
   stored. Placers are three blocks (gold-bearing gravel, cassiterite
   gravel, garnet sand) plus M17's black sand. Inside bends are not yet
   favoured.
+- **Task 6 (versions 49–50).** §5 is held as a ballpark (owner,
+  2026-12-10): each need within twice its ceiling over 36 spawns, the
+  Stone-Age needs within one and a half (`reach_guarantee`). A first
+  metal leaves the Stone-Age tier for copper's and iron's. Real common
+  sources meet that tier: chert nodules in limestone and dolostone,
+  chert cobbles in gravel and till, overbank clay under floodplains,
+  marshes and swamps. Greisen's share 1.0, porphyry's 0.6.
 
 ## Owner's decision on ore storage (2026-12-09)
 

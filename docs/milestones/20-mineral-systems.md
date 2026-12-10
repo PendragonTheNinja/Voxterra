@@ -433,3 +433,48 @@ its site (`ore::Params`):
   cells of each grain: placer blocks only in a river's bed where the cell
   has grains, the same alone and on the next lap, `block_at` and the
   LOD's top agree). The fingerprint hashes a gold and a tin train's beds.
+
+## Task 6 as built (2026-12-10, `GENERATOR_VERSION` 49–50)
+
+- **A seam fix first (v49).** Run in a debug build, 54 worldgen tests
+  stopped at the lattice's "canonical coordinates" check: since M18's
+  fault scarps (v36), a fault wall read its along-strike noise at an
+  offset column that could lie past the world's seam, and a release
+  build silently clamped the cell there. The reads are wrapped now.
+  **Run the suite in the dev profile** (`cargo test`), not only in
+  release: the release runs had hidden this for six versions.
+- **Two older tests task 4 had broken (v50)**, found by the same run:
+  a porphyry's gossan overprinted a hot spring's travertine, and a
+  laterite crust turned an inselberg's bare granite dome to bauxite. A
+  spring's apron now holds no ore (it is laid after every body under
+  it), and a laterite needs soil: `ore::Here` carries `bare` (rock
+  standing out of its soil, or a spring's deposit), the same for the
+  chunk and the LOD (the LOD's cliff flag is its own and is not used).
+- **The reach guarantee as a ballpark (owner, 2026-12-10).** `reach.rs`:
+  from 12 land spawns in each of three default-size worlds, the nearest
+  source of each need a player finds without a mine — a stratum within
+  6 blocks of the ground, a lode whose body reaches the ground, a
+  river cell a pan finds grains in — in minutes of ground sprint.
+  `reach_guarantee` (ignored, release, ~2 min) holds every need within
+  twice its §13 ceiling, the Stone-Age needs within one and a half:
+  "if we are even hitting relatively ballpark numbers, that's fine" —
+  faster travel is coming. A **first metal** (native copper, bog iron)
+  is no longer a Stone-Age need (owner): bog iron is in every wetland
+  already, and a spawn in a desert has no wetland; it counts toward
+  copper and iron.
+- **Common sources, real ones (v50, owner)**, for the ten-minute tier,
+  which the first survey missed by 2× (flint and clay ~20 min away):
+  - **chert nodules** in limestone and dolostone, as flint in chalk but
+    sparser (every sixth level, one 2×2 cell in eight);
+  - **chert cobbles** in gravel, river gravel and till, one block in
+    sixteen — the hardest stone a river or a glacier carries survives
+    furthest;
+  - **overbank clay** under floodplains (grass, silt, clay 2, gravel 2)
+    and under marsh and swamp mud.
+- **Abundance turned** (§13's knob): every collision granite carries its
+  greisen (share 0.5 → 1.0), porphyries on more stocks (0.35 → 0.6).
+  Before, tin was out of reach (over 90 min) from 3 of 36 spawns.
+- **Measured** (worst over 36 spawns, ceiling in brackets): tool stone
+  6 min (10), clay 12 (10), copper 75 (45), tin 80 (45), iron 45 (60),
+  coal 93 (60), gold 54 (180), gems 186 (180), the industrial metals
+  103 (180). Tin, copper and coal are the ones a player may walk for.

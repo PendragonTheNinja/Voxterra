@@ -729,7 +729,14 @@ pub enum DrainageSource {
 ///   49 — a rift's fault scarps read their noise wrapped onto the world
 ///   (since version 36 an offset column past the seam read a clamped
 ///   cell, a jump at the seam; debug builds' lattice check caught it).
-pub const GENERATOR_VERSION: u32 = 49;
+///   50 — no ore in a spring's apron (a gossan had overprinted
+///   travertine), and no laterite on bare rock (an inselberg's dome had
+///   turned bauxite): two M17/M15 tests that task 4 had broken. And the
+///   reach guarantee's common sources (M20 task 6): chert nodules in
+///   limestone and dolostone, chert cobbles in gravel and till, clay
+///   under floodplains, marshes and swamps; every collision granite's
+///   greisen, and more porphyries.
+pub const GENERATOR_VERSION: u32 = 50;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -998,6 +1005,7 @@ impl Generator {
             caves,
             ground: g.0.height,
             body: g.1.body,
+            bare: g.0.rock || g.0.crust_depth > 0,
         }
     }
 
@@ -2581,6 +2589,14 @@ impl Generator {
         {
             // A beach worn from lava is black (Hawaii's, Iceland's).
             vox_core::registry::BLACK_SAND
+        } else if matches!(
+            block,
+            vox_core::registry::GRAVEL
+                | vox_core::registry::RIVER_GRAVEL
+                | vox_core::registry::TILL
+        ) && geology::cobble(x, wy, z)
+        {
+            vox_core::registry::CHERT
         } else {
             block
         }
@@ -2901,6 +2917,9 @@ impl Generator {
                 let at = (cz * n + cx) as usize;
                 let (h, x, z, s) = samples[at];
                 let mut s = s.expect("at least one sample");
+                // Bare as the chunk's ground cells have it, before a cliff
+                // is judged (the chunk path judges cliffs on its own).
+                let bare = s.0.rock || s.0.crust_depth > 0;
                 let cliff = cliffs[at] && s.1.body == Body::Dry && !s.0.rock;
                 s.0.rock |= cliff;
                 let mut col = self.column_with(x, z, s);
@@ -2925,8 +2944,9 @@ impl Generator {
                     });
                     // No cave's walls reach the ground (ADR-0032 §6: what an
                     // indicator is, the LOD sees without the caves).
-                    let here =
+                    let mut here =
                         self.here(&(col.surface, col.water), strata, &[], (x, h, z), tops[at]);
+                    here.bare = bare;
                     if let Some(b) = ore::ore_block(ores, self.ores.params(), &here) {
                         tops[at] = b;
                     } else if let Some(b) = self.grain_block(col.water.body, h, (x, h, z), tops[at])
@@ -3828,7 +3848,11 @@ mod tests {
                     if geology::rock_class(near) == geology::RockClass::Other
                         || matches!(
                             near,
-                            r::BADLANDS_ORANGE | r::BADLANDS_RED | r::BADLANDS_TAN | r::FLINT
+                            r::BADLANDS_ORANGE
+                                | r::BADLANDS_RED
+                                | r::BADLANDS_TAN
+                                | r::FLINT
+                                | r::CHERT
                         )
                         || (near == r::RED_SANDSTONE && bed_at(y) != r::RED_SANDSTONE)
                     {
@@ -5644,8 +5668,10 @@ mod tests {
                 }
                 for y in (top - 40..=top).rev() {
                     let b = g.block_at(x, y, z);
-                    if geology::rock_class(b) == geology::RockClass::Other {
-                        continue; // soil, sand, water, ice, air
+                    if geology::rock_class(b) == geology::RockClass::Other
+                        || (b == r::CHERT && geology::cobble(x, y, z))
+                    {
+                        continue; // soil, sand, water, ice, air; a cobble in it
                     }
                     let bed = geology::rock_at(&strata, x, y, z);
                     if b == bed {
@@ -5967,7 +5993,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (49, 0xb95e_6137_d8d2_ad5b);
+        const PINNED: (u32, u64) = (50, 0x8ac1_7268_f418_986d);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

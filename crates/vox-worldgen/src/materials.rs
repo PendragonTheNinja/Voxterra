@@ -196,9 +196,25 @@ fn profile(col: &Column, d: i64, wy: i64, strata: &impl Fn(i64) -> BlockId) -> B
         Biome::River => layers(d, &[(r::GRAVEL, 4)]),
         Biome::Lake => layers(d, &[(r::SILT, 2), (r::CLAY, 3)]),
         Biome::SaltLake => layers(d, &[(r::SALT, 1), (r::SILT, 3)]),
-        Biome::Floodplain => layers(d, &[(r::GRASS, 1), (r::SILT, 3), (r::RIVER_GRAVEL, 2)]),
-        Biome::Marsh => layers(d, &[(pick(-0.1, r::GRASS, r::MUD), 1), (r::MUD, 3)]),
-        Biome::Swamp => layers(d, &[(pick(0.2, r::GRASS, r::MUD), 1), (r::MUD, 3)]),
+        // Overbank: a flood drops its silt first and its clay last, where
+        // the water stills (M20 task 6: clay by every river).
+        Biome::Floodplain => layers(
+            d,
+            &[
+                (r::GRASS, 1),
+                (r::SILT, 1),
+                (r::CLAY, 2),
+                (r::RIVER_GRAVEL, 2),
+            ],
+        ),
+        Biome::Marsh => layers(
+            d,
+            &[(pick(-0.1, r::GRASS, r::MUD), 1), (r::MUD, 2), (r::CLAY, 2)],
+        ),
+        Biome::Swamp => layers(
+            d,
+            &[(pick(0.2, r::GRASS, r::MUD), 1), (r::MUD, 2), (r::CLAY, 2)],
+        ),
         Biome::Bog => layers(d, &[(pick(0.4, r::GRASS, r::PEAT), 1), (r::PEAT, 3)]),
         Biome::Delta => layers(d, &[(pick(0.0, r::SAND, r::MUD), 2), (r::SILT, 3)]),
         Biome::MangroveCoast => layers(d, &[(r::MUD, 3), (r::SILT, 2)]),

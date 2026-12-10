@@ -693,8 +693,10 @@ because real prospecting is already a good game, and only needs to be
    than this from each thing a player needs, so no world is ruined by
    where it happened to put its ore. It is a test over many seeds and
    spawns, in the way "every biome in every world" is. At the default
-   abundance: from any spawn, the Stone-Age materials (flint or obsidian, clay,
-   native copper or bog iron) within about **ten minutes'** walk; a
+   abundance: from any spawn, the Stone-Age materials (flint, chert or
+   obsidian, and clay) within about **ten minutes'** walk (a first metal,
+   native copper or bog iron, counts toward copper and iron: owner,
+   2026-12-10); a
    workable source of each early metal (copper, tin) within about
    **forty-five minutes**, rarely both in one place; iron and coal in
    quantity within about **an hour**; the rare and late (precious metals,
@@ -702,7 +704,8 @@ because real prospecting is already a good game, and only needs to be
    Deliberately low (owner, 2026-11-10: the world is far larger than any
    other voxel game's and players will have "unique ways of getting
    around", so walking time will matter less than it seems — "a solid
-   number for now so ore doesn't feel too rare").
+   number for now so ore doesn't feel too rare"). Held as a ballpark,
+   within twice each ceiling (owner, 2026-12-10; M20 task 6).
 3. **How loudly a deposit announces itself** — the size of its surface
    signs and placer trains.
 
