@@ -343,3 +343,8 @@ its site (`ore::Params`):
 - `cross_section` no longer fills a VMS's or a chromite body's whole host
   with its mineral (only porphyry's had been left out): it draws the
   blocks laid.
+- **Cost** (container, `generation_cost` and `creation_cost`, two runs
+  each, alternated, against M19's version 42): the surface chunks of a
+  column 3.52 ms against 3.27 (+8%, all three tasks' ore together, within
+  criterion 9's ~10%); karst columns, LOD nodes and world creation
+  unchanged within the runs' spread.
