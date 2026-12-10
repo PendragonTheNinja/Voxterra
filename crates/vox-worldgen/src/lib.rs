@@ -706,7 +706,10 @@ pub enum DrainageSource {
 ///   44 — M20 task 2: deposits round intrusions — porphyry copper with
 ///   its altered rings and gossan, skarn at limestone contacts, tin and
 ///   tungsten greisen in collision granites, epithermal gold veins.
-pub const GENERATOR_VERSION: u32 = 44;
+///   45 — flint in chalk and pegmatite in a granite's shell hashed within
+///   the world-size quantum, so they are the same on every lap (M20's
+///   next-lap check found them differing since M16 and M17).
+pub const GENERATOR_VERSION: u32 = 45;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -5829,7 +5832,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (44, 0x7a3c_4c25_a814_4f1d);
+        const PINNED: (u32, u64) = (45, 0xacaf_0cb0_ebfc_c558);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),

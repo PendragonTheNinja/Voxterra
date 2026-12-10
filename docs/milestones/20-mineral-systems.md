@@ -246,3 +246,50 @@ After M19 the world has rock, landscape, water and caves, and no ore:
   after its neighbours and on the next lap; `block_at` and the assay
   agree), `indicators_at_the_ground_are_the_lods_top`. The fingerprint
   hashes two chunks at a deposit of each type.
+
+## Task 2 as built (2026-12-10, `GENERATOR_VERSION` 44–45)
+
+- **Sites are M17's plutons**, not lattices of their own: each pluton of
+  the right rock, in the right province, is asked once per type and kept
+  by that type's share (`ore::Params`). A deposit carries its pluton as a
+  `Stock` (centre, axis, stretch, radius, roof and dome), so its body
+  follows the roof M17 gave the column. A setting is judged against the
+  column's actual rock: M17 cuts only rock older than the pluton, so
+  under younger cover the pluton is not there, and a deposit placed from
+  its ideal roof would lie in nothing (the first skarn did).
+- **Porphyry copper** (arc granodiorite or diorite, roof within 250 of
+  the ground, 35% of them): a shell from 60 under the roof to 80 over it,
+  core radius 75–200, chalcopyrite up to ~5% with molybdenite in its
+  deeper part; over the core, argillic (pale, clay-altered) rock; in a
+  ring out to 2.2 times the core, propylitic (green) rock, thinning
+  outward; where the shell comes within 60 of the ground, the top 5
+  blocks over the core are a **gossan**, rock and soil alike.
+- **Skarn** (any felsic pluton, half of them): at a point on its
+  shoulder, 50–120 across, in marble, limestone or dolostone within 14
+  blocks over the pluton's own rock: pods of 5 blocks, magnetite and
+  chalcopyrite.
+- **Greisen** (granite in an orogen core, old orogen or fold belt, roof
+  within 300 of the ground, half of them): sheeted veins along one strike,
+  1–2 thick, 7–13 apart, from 40 under the roof to 25 over it, 100–250 in
+  radius: vein quartz with cassiterite (~15% at the centre) and
+  wolframite.
+- **Epithermal veins** (over an arc's or a hotspot's pluton whose roof is
+  more than 100 under the ground, 40% of them): a swarm of 3–7 parallel
+  veins, 1–3 thick, 14–38 apart, 150–350 long, from the ground down 120:
+  vein quartz with gold-bearing quartz (~8% at the centre), white ribs
+  where they reach the ground.
+- Default world (`ore_survey`): 34 porphyries, 44 skarns, 102 greisens,
+  26 epithermal swarms; the other two worlds alike. Porphyries and
+  greisens lie in different provinces, so copper and tin are rarely in
+  one place (criterion 6).
+- **Version 45**: the next-lap check of `ore_lies_in_its_host_…` found a
+  greisen's chunk differing in its *pegmatite*: M17's pegmatite veins and
+  M16's flint nodules were hashed from unwrapped coordinates, so they
+  differed on every lap of the world. Both now hash within the world-size
+  quantum (`speckles_repeat_with_the_world`, which failed on version 44).
+- Tests: the host test covers all eight types (each intrusion deposit's
+  pluton in its rock and province, a skarn's ore within reach over its
+  contact); the LOD test covers gossans and quartz ribs at the ground.
+  The fingerprint hashes chunks at one of each.
+- `cross_section` now draws each block as laid, so a porphyry's rings, a
+  gossan and veins show; a sparse ore is still drawn over its whole host.

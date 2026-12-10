@@ -494,6 +494,7 @@ pub fn rock_at(strata: &Strata, x: i64, wy: i64, z: i64) -> BlockId {
 /// Whether a block of a granite's outer shell is pegmatite: pods a few
 /// blocks across, about a quarter of the shell.
 fn vein(x: i64, wy: i64, z: i64) -> bool {
+    let (x, z) = (tile(x), tile(z));
     let h = mix64(
         (x.div_euclid(3) as u64)
             ^ (z.div_euclid(3) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -509,6 +510,7 @@ fn flint(x: i64, wy: i64, z: i64) -> bool {
     if wy.rem_euclid(FLINT_BAND) != 0 {
         return false;
     }
+    let (x, z) = (tile(x), tile(z));
     let h = mix64(
         (x >> 1) as u64
             ^ ((z >> 1) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -518,6 +520,13 @@ fn flint(x: i64, wy: i64, z: i64) -> bool {
 }
 
 const FLINT_BAND: i64 = 5;
+
+/// A coordinate within the world-size quantum: every world's width is a
+/// multiple of it, so a block-scale speckle hashed from it is the same on
+/// every lap (ADR-0012), and repeats too far apart to be seen.
+fn tile(a: i64) -> i64 {
+    a.rem_euclid(vox_core::WORLD_SIZE_QUANTUM_BLOCKS)
+}
 
 /// The tunables (ADR-0028 §7): every world uses [`Params::default`] until
 /// world options are saved with the world.
@@ -2691,6 +2700,38 @@ mod tests {
                     floor <= ground - 450,
                     "({x}, {z}) {}: floor {floor} under ground {ground}",
                     units.province.name()
+                );
+            }
+        }
+    }
+
+    /// Flint in chalk and pegmatite in a granite's shell are the same on
+    /// every lap of every world size (ADR-0012): found by M20's next-lap
+    /// check, where a greisen's chunk differed in its pegmatite.
+    #[test]
+    fn speckles_repeat_with_the_world() {
+        for size in [32_768i64, 65_536, 8_192 * 23] {
+            for i in 0..2_000i64 {
+                let (x, y, z) = (i * 37 - 9_000, i % 40 - 20, i * 91 - 4_000);
+                assert_eq!(
+                    vein(x, y, z),
+                    vein(x + size, y, z),
+                    "({x}, {y}, {z}) +{size}"
+                );
+                assert_eq!(
+                    vein(x, y, z),
+                    vein(x, y, z - size),
+                    "({x}, {y}, {z}) -{size}"
+                );
+                assert_eq!(
+                    flint(x, y, z),
+                    flint(x + size, y, z),
+                    "({x}, {y}, {z}) +{size}"
+                );
+                assert_eq!(
+                    flint(x, y, z),
+                    flint(x, y, z - size),
+                    "({x}, {y}, {z}) -{size}"
                 );
             }
         }
