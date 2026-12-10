@@ -415,13 +415,24 @@ pub fn deposit_of<'a>(
     here: &Here,
 ) -> Option<(Kind, f64)> {
     let (px, pz) = (here.x as f64 + 0.5, here.z as f64 + 0.5);
-    deposits.into_iter().find_map(|d| {
+    // Where bodies overlap, the one that laid the block names it (a vein
+    // through a porphyry's halo is the vein's), else the first whose host
+    // it is.
+    let mut host = None;
+    for d in deposits {
         if here.y > here.ground || here.y < here.ground - d.kind.depth() {
-            return None;
+            continue;
         }
         let reach = d.reach(px, pz);
-        (reach < 1.0 && in_host(d, params, here)).then(|| (d.kind, d.grade_at(reach)))
-    })
+        if reach >= 1.0 || !in_host(d, params, here) {
+            continue;
+        }
+        if body(d, params, here, reach).is_some() {
+            return Some((d.kind, d.grade_at(reach)));
+        }
+        host.get_or_insert((d.kind, d.grade_at(reach)));
+    }
+    host
 }
 
 /// A hash in `[0, 1)` of a block and a deposit.
