@@ -300,6 +300,9 @@ pub const GOSSAN: BlockId = BlockId(96);
 pub const ARGILLIC_ROCK: BlockId = BlockId(97);
 pub const PROPYLITIC_ROCK: BlockId = BlockId(98);
 pub const CLINKER: BlockId = BlockId(99);
+pub const GOLD_GRAVEL: BlockId = BlockId(100);
+pub const TIN_GRAVEL: BlockId = BlockId(101);
+pub const GARNET_SAND: BlockId = BlockId(102);
 
 // --- Texture-array layer assignment (one layer per distinct tile). Used by
 // the texture pipeline in task 2; declared here so the registry is the
@@ -406,10 +409,13 @@ pub const L_GOSSAN: u32 = 96;
 pub const L_ARGILLIC_ROCK: u32 = 97;
 pub const L_PROPYLITIC_ROCK: u32 = 98;
 pub const L_CLINKER: u32 = 99;
+pub const L_GOLD_GRAVEL: u32 = 100;
+pub const L_TIN_GRAVEL: u32 = 101;
+pub const L_GARNET_SAND: u32 = 102;
 /// Number of texture-array layers the default registry references. The
 /// renderer builds exactly this many, so a new layer is one change here and
 /// one tile in `vox-render`'s `tile_pixels`.
-pub const DEFAULT_LAYER_COUNT: u32 = 100;
+pub const DEFAULT_LAYER_COUNT: u32 = 103;
 
 /// Block-light level emitted by the lamp block.
 pub const LAMP_EMISSION: u8 = 14;
@@ -575,8 +581,9 @@ const M17_ROCKS: [(&str, &str, u32, [f32; 3]); 21] = [
 /// The ore minerals of milestone 20 and the blocks their deposits need
 /// (ADR-0032 §1), in id order from 79: key, name, layer and colour.
 /// Opaque, solid cubes. A deposit's grade is how densely they sit in
-/// their host.
-const M20_ORES: [(&str, &str, u32, [f32; 3]); 21] = [
+/// their host. The last three are placers (task 5): river gravel and sand
+/// rich in a heavy mineral's grains.
+const M20_ORES: [(&str, &str, u32, [f32; 3]); 24] = [
     (
         "chalcopyrite",
         "chalcopyrite",
@@ -638,6 +645,24 @@ const M20_ORES: [(&str, &str, u32, [f32; 3]); 21] = [
         [0.45, 0.53, 0.42],
     ),
     ("clinker", "clinker", L_CLINKER, [0.62, 0.30, 0.20]),
+    (
+        "gold_gravel",
+        "gold-bearing gravel",
+        L_GOLD_GRAVEL,
+        [0.62, 0.55, 0.38],
+    ),
+    (
+        "tin_gravel",
+        "cassiterite gravel",
+        L_TIN_GRAVEL,
+        [0.40, 0.33, 0.29],
+    ),
+    (
+        "garnet_sand",
+        "garnet sand",
+        L_GARNET_SAND,
+        [0.55, 0.22, 0.25],
+    ),
 ];
 
 /// Keys that blocks used to have: `(old, current)`. A world saved under the

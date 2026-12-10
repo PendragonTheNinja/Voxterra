@@ -524,7 +524,7 @@ const FLINT_BAND: i64 = 5;
 /// A coordinate within the world-size quantum: every world's width is a
 /// multiple of it, so a block-scale speckle hashed from it is the same on
 /// every lap (ADR-0012), and repeats too far apart to be seen.
-fn tile(a: i64) -> i64 {
+pub(crate) fn tile(a: i64) -> i64 {
     a.rem_euclid(vox_core::WORLD_SIZE_QUANTUM_BLOCKS)
 }
 

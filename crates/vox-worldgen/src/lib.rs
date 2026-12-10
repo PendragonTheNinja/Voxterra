@@ -30,6 +30,7 @@ pub mod landform;
 mod map;
 pub mod materials;
 pub mod ore;
+pub mod placer;
 pub mod tectonics;
 
 use std::cell::OnceCell;
@@ -87,6 +88,9 @@ pub struct Generator {
     /// The water table's network-scale fields (milestone 19, ADR-0031 §2),
     /// built from the network on first use.
     water_table: Arc<OnceLock<groundwater::WaterTable>>,
+    /// The placers' grains down the network (milestone 20 task 5,
+    /// ADR-0032 §3), carried once on first use.
+    placers: Arc<OnceLock<placer::Placers>>,
     dunes: Dunes,
     mesas: Mesas,
     deposits: landform::Deposits,
@@ -717,7 +721,10 @@ pub enum DrainageSource {
 ///   a grey shale on redbeds, lead and zinc in dolostone's old cavities
 ///   and its caves' walls, bauxite and nickel laterite on the
 ///   deep-weathered plains.
-pub const GENERATOR_VERSION: u32 = 47;
+///   48 — M20 task 5: placers — every exposed lode's grains carried down
+///   the network, gold, cassiterite, garnet and black sand in the river
+///   beds, richer toward their source.
+pub const GENERATOR_VERSION: u32 = 48;
 
 impl Generator {
     /// A generator for one world: its seed and its size. The size is part of
@@ -733,6 +740,7 @@ impl Generator {
             geology: Arc::new(OnceLock::new()),
             drainage: Arc::new(OnceLock::new()),
             water_table: Arc::new(OnceLock::new()),
+            placers: Arc::new(OnceLock::new()),
             dunes: Dunes::new(shape),
             mesas: Mesas::new(shape),
             deposits: landform::Deposits::new(seed, shape),
@@ -1032,6 +1040,86 @@ impl Generator {
                     let base = chunk.get(at);
                     let h = self.here(g, &strata[k], caves, (wx, wy, wz), base);
                     if let Some(b) = ore::ore_block(here.iter().copied(), params, &h) {
+                        chunk.set(at, b);
+                        laid = true;
+                    }
+                }
+            }
+        }
+        if laid {
+            chunk.mark_unmodified();
+        }
+    }
+
+    /// The placers (milestone 20 task 5, ADR-0032 §3): every exposed
+    /// lode's grains carried down the network, once per world on first
+    /// use. Call it at world load, after [`Self::drainage`], so the cost is
+    /// paid there.
+    pub fn placers(&self) -> &placer::Placers {
+        self.placers
+            .get_or_init(|| placer::Placers::build(self, placer::Params::default()))
+    }
+
+    /// A river bed's block rich in grains, if its cell has them.
+    fn grain_block(
+        &self,
+        body: Body,
+        ground: i64,
+        (x, y, z): (i64, i64, i64),
+        base: BlockId,
+    ) -> Option<BlockId> {
+        let depth = ground - y;
+        if !placer::in_bed(body, base, depth) {
+            return None;
+        }
+        let placers = self.placers();
+        let load = placers.at(self.drainage(), x, z)?;
+        placers.block(&load, (x, y, z), depth)
+    }
+
+    /// What a pan of the river gravel at a column would show (the pan key,
+    /// ADR-0032 §4): its cell's grains and the side most came from — or
+    /// `None` where no river runs.
+    pub fn pan(&self, wx: i64, wz: i64) -> Option<placer::Load> {
+        let (_, w) = self.ground(wx, wz);
+        if !matches!(w.body, Body::River(_)) {
+            return None;
+        }
+        Some(
+            self.placers()
+                .at(self.drainage(), wx, wz)
+                .unwrap_or(placer::Load {
+                    grains: [0.0; 4],
+                    from: (0, 0),
+                }),
+        )
+    }
+
+    /// Lay a generated chunk's placers: in a river's bed of gravel or
+    /// sand, grains in proportion to its cell's load.
+    fn lay_grains(&self, pos: ChunkPos, chunk: &mut Chunk) {
+        let ground = self.column_ground(pos.x, pos.z);
+        let origin = pos.origin();
+        let (y0, y1) = (origin.y, origin.y + CHUNK_SIZE as i64 - 1);
+        if y0 > ground.max_surface || y1 < ground.min_profile - 2 {
+            return;
+        }
+        let mut laid = false;
+        for lz in 0..CHUNK_SIZE as u8 {
+            for lx in 0..CHUNK_SIZE as u8 {
+                let k = lz as usize * CHUNK_SIZE + lx as usize;
+                let (s, w) = &ground.cells[k];
+                if !matches!(
+                    w.body,
+                    Body::River(drainage::Bed::Gravel | drainage::Bed::Sand)
+                ) {
+                    continue;
+                }
+                let (wx, wz) = (origin.x + lx as i64, origin.z + lz as i64);
+                for wy in (s.height - 1).max(y0)..=s.height.min(y1) {
+                    let at = LocalPos::new(lx, (wy - y0) as u8, lz);
+                    if let Some(b) = self.grain_block(w.body, s.height, (wx, wy, wz), chunk.get(at))
+                    {
                         chunk.set(at, b);
                         laid = true;
                     }
@@ -2458,6 +2546,10 @@ impl Generator {
             self.ores.params(),
             &here,
         )
+        .or_else(|| {
+            let (s, w) = &ground.cells[k];
+            self.grain_block(w.body, s.height, (wx, wy, wz), base)
+        })
         .unwrap_or(base)
     }
 
@@ -2581,6 +2673,7 @@ impl Generator {
     pub fn generate_chunk(&self, pos: ChunkPos) -> Chunk {
         let mut chunk = self.generate_uncarved(pos);
         self.mineralize(pos, &mut chunk);
+        self.lay_grains(pos, &mut chunk);
         self.carve(pos, &mut chunk);
         chunk
     }
@@ -2830,6 +2923,9 @@ impl Generator {
                     let here =
                         self.here(&(col.surface, col.water), strata, &[], (x, h, z), tops[at]);
                     if let Some(b) = ore::ore_block(ores, self.ores.params(), &here) {
+                        tops[at] = b;
+                    } else if let Some(b) = self.grain_block(col.water.body, h, (x, h, z), tops[at])
+                    {
                         tops[at] = b;
                     }
                 }
@@ -5775,6 +5871,16 @@ mod tests {
                 }
             }
         }
+        // Placers (M20 task 5): the river beds of a gold and a tin train.
+        for (x, z) in [(41_984, 2_956), (127_488, 928)] {
+            let h = g.surface_height(x, z);
+            for cy in [(h - 1) >> 5, h >> 5] {
+                let chunk = g.generate_chunk(ChunkPos::new(x >> 5, cy, z >> 5));
+                for pos in LocalPos::iter() {
+                    eat(&chunk.get(pos).0.to_le_bytes());
+                }
+            }
+        }
         // Contact springs (M19 task 3): a few pools, column by column.
         let seeps = g.seeps.sites_in(30_000, 0, 40_000, 4_000);
         for site in seeps.iter().filter(|s| g.seep_level(**s).is_some()).take(4) {
@@ -5856,7 +5962,7 @@ mod tests {
     /// another with no code change, that is a real bug, not a stale pin.
     #[test]
     fn terrain_fingerprint_is_pinned() {
-        const PINNED: (u32, u64) = (47, 0x7eec_6941_7d82_2083);
+        const PINNED: (u32, u64) = (48, 0xb95e_6137_d8d2_ad5b);
         let got = terrain_fingerprint();
         assert_eq!(
             (GENERATOR_VERSION, got),
@@ -6103,8 +6209,10 @@ mod modflag_tests {
             let climate = start.elapsed().as_secs_f64() - elevation;
             g.drainage();
             let drainage = start.elapsed().as_secs_f64() - elevation - climate;
+            g.placers();
+            let placers = start.elapsed().as_secs_f64() - elevation - climate - drainage;
             println!(
-                "seed {seed:#x}: elevation {elevation:.2} s, climate {climate:.2} s, drainage {drainage:.2} s"
+                "seed {seed:#x}: elevation {elevation:.2} s, climate {climate:.2} s, drainage {drainage:.2} s, placers {placers:.2} s"
             );
         }
     }

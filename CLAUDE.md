@@ -376,8 +376,10 @@ belongs in the milestone's retrospective.*
   and pegmatite repeat with the world's lap. Task 3 built (v46):
   orogenic gold, VMS lenses, chromite, kimberlite pipes, iron ore in
   banded iron. Task 4 built (v47): copper shale on redbeds, lead–zinc
-  in dolostone, bauxite and nickel laterite. Next: task 5, placers and
-  the pan key.
+  in dolostone, bauxite and nickel laterite. Task 5 built (v48):
+  placers down the network (gold, cassiterite, garnet, black sand in
+  river beds) and the **U** pan key. Next: task 6, the reach guarantee,
+  every world, the gallery and the retrospective draft.
 - **Open decision records:** ADR-0022 (relight and mesh off the frame) is
   proposed and its gate is met: the passes hold the frame thread ~320 ms
   of every sprinting second, and the 1% low is 72–77 fps against a median

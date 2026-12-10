@@ -2453,6 +2453,9 @@ fn tile_pixels(layer: u32, tile: u32) -> Vec<u8> {
         r::L_ARGILLIC_ROCK => ([214, 204, 178], Grain::Fine(10)),
         r::L_PROPYLITIC_ROCK => ([115, 135, 107], Grain::Fine(14)),
         r::L_CLINKER => ([158, 77, 51], Grain::Clumped(22)),
+        r::L_GOLD_GRAVEL => ([158, 140, 97], Grain::Clumped(6)),
+        r::L_TIN_GRAVEL => ([102, 84, 74], Grain::Clumped(8)),
+        r::L_GARNET_SAND => ([140, 56, 64], Grain::Fine(10)),
         _ => ([255, 0, 255], Grain::Fine(0)), // magenta = missing
     };
     // Only water and ice are see-through (ADR-0027).

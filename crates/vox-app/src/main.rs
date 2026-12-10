@@ -641,6 +641,14 @@ impl App {
             }
             source => log::info!("drainage network: {drainage:?} ({source:?}) in {ms:.0} ms"),
         }
+        // The placers' grains (M20 task 5), carried down the network once,
+        // here rather than in the first river's chunk.
+        let started = Instant::now();
+        let placers = generator.placers();
+        log::info!(
+            "placers: {placers:?} in {:.0} ms",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
         let (spawn_x, spawn_z) = vox_core::find_spawn(
             shape,
             0,
@@ -1116,6 +1124,47 @@ impl App {
             ),
             None => format!("{name} at ({}, {}, {}): no deposit", p.x, p.y, p.z),
         }
+    }
+
+    /// What a pan of the river gravel under the camera would show (M20,
+    /// ADR-0032 §4): the grains of each kind in a pan, and the side most
+    /// of them came from — upstream, toward their lode.
+    fn pan(&self) -> String {
+        let (x, z) = (
+            self.camera.position.x.floor() as i64,
+            self.camera.position.z.floor() as i64,
+        );
+        let Some(load) = self.session.generator.pan(x, z) else {
+            return format!("({x}, {z}): no river here to pan");
+        };
+        let grains: Vec<String> = vox_worldgen::placer::Grain::ALL
+            .iter()
+            .filter_map(|g| {
+                // A pan's worth: a load of 1 is ~20 grains.
+                let n = (load.grains[*g as usize] * 20.0).round();
+                (n >= 1.0).then(|| format!("{n:.0} {}", g.name()))
+            })
+            .collect();
+        if grains.is_empty() {
+            return format!("({x}, {z}): nothing in the pan");
+        }
+        let side = match load.from {
+            (0, 0) => "here: the lode is in this reach".to_string(),
+            // By axis: on a looping world "north" turns round at the pole.
+            (dx, dz) => {
+                let axis = |d: i8, name: &str| match d {
+                    -1 => Some(format!("-{name}")),
+                    1 => Some(format!("+{name}")),
+                    _ => None,
+                };
+                let parts: Vec<String> = [axis(dx, "x"), axis(dz, "z")]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                format!("upstream toward {}", parts.join(" "))
+            }
+        };
+        format!("({x}, {z}): {}; {side}", grains.join(", "))
     }
 
     /// One frame of the benchmark: measure, then do what the script says.
@@ -1947,6 +1996,10 @@ impl ApplicationHandler for App {
                                 // Debug: assay the block looked at (M20,
                                 // ADR-0032 §4) — a stand-in for phase 2's.
                                 log::info!("ASSAY {}", self.assay());
+                            } else if code == KeyCode::KeyU {
+                                // Debug: pan the river gravel underfoot (M20,
+                                // ADR-0032 §4).
+                                log::info!("PAN {}", self.pan());
                             } else if code == KeyCode::KeyP {
                                 // Debug: everything needed to rebuild this
                                 // exact frame headlessly (the speck hunt).

@@ -2173,6 +2173,43 @@ mod geology_map {
                 [shade; 3]
             });
         }
+        // Placer trains (task 5): each cell's richest grain, brighter the
+        // richer, under the deposits.
+        let placers = g.placers();
+        let mut trains = 0;
+        for k in 0..px * px {
+            let x = x0 + ((k % px) as f64 * per) as i64;
+            let z = z0 + ((k / px) as f64 * per) as i64;
+            let Some(load) = placers.at(g.drainage(), x, z) else {
+                continue;
+            };
+            let (n, &most) = load
+                .grains
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .expect("four grains");
+            if most <= 0.0 {
+                continue;
+            }
+            trains += 1;
+            let grain = crate::placer::Grain::ALL[n];
+            let c = match grain {
+                // Placer colours a map can tell apart.
+                crate::placer::Grain::Gold => [250, 200, 40],
+                crate::placer::Grain::Tin => [120, 70, 200],
+                crate::placer::Grain::Garnet => [220, 40, 60],
+                crate::placer::Grain::Black => [20, 20, 20],
+            };
+            let t = (0.35 + most.min(2.0) / 2.0 * 0.65) as f64;
+            for (q, &cq) in c.iter().enumerate() {
+                let v = &mut img[k * 3 + q];
+                *v = (*v as f64 * (1.0 - t) + cq as f64 * t) as u8;
+            }
+        }
+        println!(
+            "  placer train pixels {trains} (gold yellow, tin violet, garnet red, black sand black)"
+        );
         // Largest first, so small bodies show over the big ones.
         let mut order: Vec<&crate::ore::Deposit> = deposits.iter().collect();
         order.sort_by(|a, b| b.r.total_cmp(&a.r));

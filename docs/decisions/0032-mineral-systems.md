@@ -152,6 +152,12 @@ every surface block; nothing else in the LOD changes.
   old cavities of its own, since the platforms' caves are mostly in
   limestone over the dolostone. The LOD's tops are judged without caves:
   MVT never comes within 2 blocks of the ground.
+- **Task 5 (version 48).** §3 as written, but each source is traced
+  down its own path rather than all cells swept in flow order: a few
+  hundred sources touch ~14 000 of 2.4 million cells, and only those are
+  stored. Placers are three blocks (gold-bearing gravel, cassiterite
+  gravel, garnet sand) plus M17's black sand. Inside bends are not yet
+  favoured.
 
 ## Owner's decision on ore storage (2026-12-09)
 

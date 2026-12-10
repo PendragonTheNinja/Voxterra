@@ -388,3 +388,48 @@ its site (`ore::Params`):
 - **For the owner:** bauxite's interim colour is close to red sandstone's
   and the laterite barely shows in a section; worth a different colour
   when the ore blocks get textures.
+
+## Task 5 as built (2026-12-10, `GENERATOR_VERSION` 48)
+
+- **The pass** (`placer.rs`, ADR-0032 §3): every lode of a shedding type
+  over the whole world is listed once (each type's lattice asked over the
+  world's box, duplicates across the seam dropped), and kept if it
+  reaches the ground — gold veins, epithermal veins and kimberlite pipes
+  always; a greisen, chromite, banded-iron or porphyry deposit if its host
+  is within 8 blocks of the ground at its centre. Each sheds into its
+  network cell: gold (orogenic, epithermal; a porphyry less), cassiterite
+  (greisen), garnet (kimberlite, twice as much: its indicator minerals),
+  black sand (chromite, banded iron), in proportion to its radius. Each
+  source's grains are followed down the receivers, keeping 98.5% a cell
+  (97% for cassiterite), until spent, or in a lake or the sea. A cell
+  keeps each grain's load and the side the largest share came from.
+  Only cells with grains are stored (11 000–14 000 of 2.4 million).
+- **Cost**: ~1 s a world in the container (`creation_cost` now times it),
+  done at world load in vox-app after the network, so no chunk waits for
+  it.
+- **In the bed**: a river's bed of gravel or sand (2 blocks, M14) holds
+  grains in proportion to its cell's load — up to 30% of its lowest
+  block, the one on the bedrock, and 40% of that in its top block — as
+  **gold-bearing gravel**, **cassiterite gravel**, **garnet sand** (three
+  blocks added after the ores, ids 100–102, with permanent keys) or black
+  sand. Hashed within the world-size quantum, so the same on every lap.
+  Not yet concentrated at inside bends: M14's bend offsets are per reach,
+  and a column does not know which side of its channel it is on; left for
+  the walk to judge.
+- **The pan** (debug, the **U** key): logs a `PAN` line for the column
+  under the camera — the grains a pan would show (a load of 1 is ~20
+  grains) and the way upstream toward them, by axis (+x, −z: "north"
+  turns round at the poles of a looping world), or "here" at the lode's
+  own reach.
+- `ore_map` draws the trains under the deposits.
+- Default world (`placer_survey`): 501 sources; gold along ~1 100 km of
+  river, cassiterite ~270 km, garnet ~150 km, black sand ~290 km; the
+  other two worlds alike.
+- Tests: `a_train_fades_downstream_and_stops_at_its_source` (one real
+  lode alone on the network: the load falls with every cell, each cell
+  names the one before, nothing upstream or off the path — criterion 5's
+  "richer upstream until the source is passed");
+  `placers_lie_in_river_beds_however_a_chunk_is_reached` (the richest
+  cells of each grain: placer blocks only in a river's bed where the cell
+  has grains, the same alone and on the next lap, `block_at` and the
+  LOD's top agree). The fingerprint hashes a gold and a tin train's beds.
