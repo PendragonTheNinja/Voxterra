@@ -330,24 +330,20 @@ belongs in the milestone's retrospective.*
   landscape, M19 caves and groundwater, M20 ores), then block shapes and
   slopes, vegetation, and world-creation settings. The order is in
   `docs/vision.md` §9. Phase 2, the game, starts after that.
-- **Active milestone:** 17 — Fire and Pressure
-  (`docs/milestones/17-fire-and-pressure.md`; ADR-0029). **Every task is
-  built** (2026-12-08, `GENERATOR_VERSION` 31): metamorphism by grade
-  and protolith (1, v28); plutons, aureoles, pegmatite, dikes and sills
-  (2, v29); volcanoes with their piles and crater lakes (3, v30); hot
-  springs and fumaroles (4, v31); every world, the LOD test, the
-  retrospective draft (5). M16 (version 27) is built and unwalked too.
+- **Active milestone:** none being built. Every geology milestone,
+  M16–M20 (`GENERATOR_VERSION` 27 → 50), is **built and waits on the
+  owner's walk**; each spec's retrospective draft has the places to look.
 - **Waiting on the owner, in order:**
-  1. ~~Merge the session branch to `main`~~ — done 2026-12-08 at the
-     owner's word: `main` holds M15–M17 and M18 task 1 (version 32).
-  2. The walk and `--bench` of version 31 (M16's and M17's places to
-     look are in their specs' draft retrospectives). Chunk generation is
-     ~18% slower than M16's in the container, over M17's ~10% budget
-     (its *Task 5*); the bench decides whether it is won back first.
-  3. Accept or amend ADRs 0025, 0027, 0028 and 0029, and close M16 and
-     M17.
-  4. Tag the releases still missing: `v0.12.0-m12`, `v0.15.0-m15`,
-     `v0.16.0-m16`, `v0.17.0-m17` (`docs/releases.md`).
+  1. ~~Merge the session branch to `main`~~ — done 2026-12-14 at the
+     owner's word: `main` holds M15–M20 (version 50).
+  2. The walk and `--bench` of version 50, through the five milestones'
+     sites. Chunk generation grew most in M17 (~18% over M16's, budget
+     ~10%) and M18 (~29% over M17's, budget ~15%); M19 and M20 stayed
+     within theirs. The bench decides whether to win it back before
+     moving on (the place to look is the column's strata).
+  3. Accept or amend ADRs 0025 and 0027–0032, and close M16–M20.
+  4. Tag the releases still missing: `v0.12.0-m12`, `v0.15.0-m15` to
+     `v0.20.0-m20` (`docs/releases.md`).
 
   Meanwhile, at the owner's word (2026-12-08: "all of the geology
   milestones"), milestone 18, *Rock Shapes the Land*
