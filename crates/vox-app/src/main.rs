@@ -2460,15 +2460,16 @@ fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("vox_app=info"))
         .init();
 
-    let event_loop = EventLoop::new().expect("failed to create event loop");
-    event_loop.set_control_flow(ControlFlow::Poll);
-
     // `cargo run -p vox-app -- --bench`: the fixed performance run (bench.rs).
+    // Read before any window opens, so a mistyped `--goto` says so at once.
     let args: Vec<String> = std::env::args().collect();
     let launch = tour::Launch::from_args(&args).unwrap_or_else(|e| {
         eprintln!("vox-app: {e}");
         std::process::exit(2);
     });
+
+    let event_loop = EventLoop::new().expect("failed to create event loop");
+    event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App::new(args.iter().any(|a| a == "--bench"), launch);
     event_loop.run_app(&mut app).expect("event loop error");
 }
