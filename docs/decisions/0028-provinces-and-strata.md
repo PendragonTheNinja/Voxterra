@@ -1,6 +1,6 @@
 # ADR-0028: Provinces, ages and strata in structural coordinates
 
-- **Status:** Proposed (2026-12-08, milestone 16 tasks 3–5). To be
+- **Status:** **Accepted (2026-12-16)** by the owner. Proposed (2026-12-08, milestone 16 tasks 3–5). To be
   accepted with the milestone's retrospective, after the owner's walk.
 - **Context:** Milestone 16 gives the world rock (`docs/geology.md`
   §§5–9). ADR-0025 placed the terrain by a tectonic framework. Below the

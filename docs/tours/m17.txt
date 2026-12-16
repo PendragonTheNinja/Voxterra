@@ -1,0 +1,9 @@
+# M17: fire and pressure. Default world, seed 0x7e22ac0de.
+# The readout names the rock, its age and a volcano's kind.
+26587,8719      a continental arc's stratovolcano: climb to the crater; its batholith's plutons round it
+43560,42190     a caldera lake with a lava dome under it
+57,37904        an island arc's volcano rising from the sea
+104194,73177    an ocean island's shield volcano
+75180,191300    fumaroles' sulphur round two craters
+29417,88367     travertine terraces on a rift
+122402,38858    sinter on a volcano's flank

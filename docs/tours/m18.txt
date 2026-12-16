@@ -1,0 +1,26 @@
+# M18: rock shapes the land. Default world, seed 0x7e22ac0de.
+# The readout names the landform. Sites from map.rs walk_sites.
+30617,29        a cuesta's back slope: walk east to its scarp
+36817,29        the cuesta's scarp
+37617,29        a hogback
+42417,29        the hogback's far side
+62017,29        a structural bench
+39617,17229     mesas on their caprock (the gallery's section)
+134817,16429    more mesas
+135017,16429    talus under a mesa
+31217,29        a karst plateau of dolines
+37417,29        dolines
+37217,29        an uvala
+38017,629       limestone pavement
+147200,37120    limestone pavement (the gallery's karst window)
+147217,229      tower karst
+132817,29       tower karst
+61017,29        cone karst
+117017,29       cone karst
+107000,131991   a rift's fault scarps: fly east to 110500 across them
+58217,47629     a salt dome's hill
+78400,144571    a salt dome's hollow
+30617,4629      an inselberg
+59017,22229     an inselberg
+131617,41629    tors
+77017,116029    tors

@@ -16,6 +16,7 @@ use vox_mesh::LodMeshData;
 mod bench;
 mod session;
 mod settings_ui;
+mod tour;
 
 // The benchmark flies at spectator sprint speed; keep the two one number.
 const _: () = assert!(FlyCamera::SPEED * FlyCamera::SPRINT_MULTIPLIER == bench::SPRINT_SPEED);
@@ -86,6 +87,9 @@ const SPAWN_SEARCH_STRIDE: i64 = 256;
 const SPAWN_SEARCH_RINGS: i64 = 512;
 /// How far above the ground the camera starts.
 const SPAWN_EYE_HEIGHT: f64 = 12.0;
+/// A `--goto x,y,z` or a tour stop with a height puts the eye this far
+/// over the block named: a person standing on it.
+const STANDING_EYE: f64 = 1.6;
 
 /// How many `lod_tick`s a retired LOD node keeps drawing while its replacement
 /// builds, before being dropped anyway.
@@ -473,6 +477,8 @@ impl FlyCamera {
 // ---------------------------------------------------------------------------
 
 struct App {
+    /// The places the N and B keys step through (`--tour`, debug).
+    tour: Option<tour::Tour>,
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
     /// The world and the pipeline that streams, lights and meshes it
@@ -568,7 +574,7 @@ impl App {
     /// Open the world and stand the player in it. `bench_requested` is
     /// `--bench`: the benchmark runs in a world folder of its own
     /// ([`BENCH_WORLD_DIR`]).
-    fn new(bench_requested: bool) -> Self {
+    fn new(bench_requested: bool, launch: tour::Launch) -> Self {
         let (lod_tx, lod_rx) = std::sync::mpsc::channel();
 
         // Open (or create) the world directory. What `world.meta` records is
@@ -658,7 +664,16 @@ impl App {
             |x, z| generator.surface_height(x, z) > vox_core::SEA_LEVEL_BLOCKS + 4,
         )
         .unwrap_or((0, 0));
-        let spawn_y = generator.surface_height(spawn_x, spawn_z) as f64 + SPAWN_EYE_HEIGHT;
+        // `--goto` (debug): start there instead, hovering over the ground
+        // or at the height given. Canonical, so near the origin's lap.
+        let (spawn_x, spawn_z) = launch
+            .goto
+            .as_ref()
+            .map_or((spawn_x, spawn_z), |p| (p.x, p.z));
+        let spawn_y = match launch.goto.as_ref().and_then(|p| p.y) {
+            Some(y) => y as f64 + STANDING_EYE,
+            None => hover_height(&generator, spawn_x, spawn_z),
+        };
         // The search returns the unwrapped position near the origin, which is
         // where the camera goes; the log shows the canonical one, since that is
         // the address a player would recognise and return to.
@@ -680,6 +695,7 @@ impl App {
         );
 
         Self {
+            tour: launch.tour,
             window: None,
             renderer: None,
             session,
@@ -1023,6 +1039,30 @@ impl App {
             }
         }
         split
+    }
+
+    /// Jump to a place (debug: `--tour`'s keys), on the lap nearest the
+    /// camera, hovering in spectator over the ground there (or at the
+    /// height given) so nothing falls through ground still loading. The
+    /// session follows the camera as it would after any flight.
+    fn teleport(&mut self, p: &tour::Place) {
+        let shape = self.session.store.shape();
+        let (x, z) = p.nearest_lap(
+            shape,
+            self.camera.position.x.floor() as i64,
+            self.camera.position.z.floor() as i64,
+        );
+        let y = match p.y {
+            Some(y) => y as f64 + STANDING_EYE,
+            None => hover_height(&self.session.generator, x, z),
+        };
+        self.camera.position = DVec3::new(x as f64 + 0.5, y, z as f64 + 0.5);
+        self.camera.velocity = DVec3::ZERO;
+        self.camera.on_ground = false;
+        if self.camera.mode != MoveMode::Spectator {
+            self.camera.mode = MoveMode::Spectator;
+            log::info!("move mode: spectator (fly) — F to land and walk");
+        }
     }
 
     /// The column under the camera, as the generator classifies it (M13):
@@ -2000,6 +2040,28 @@ impl ApplicationHandler for App {
                                 // Debug: pan the river gravel underfoot (M20,
                                 // ADR-0032 §4).
                                 log::info!("PAN {}", self.pan());
+                            } else if code == KeyCode::KeyN || code == KeyCode::KeyB {
+                                // Debug: the next (N) or previous (B) stop
+                                // of the `--tour`.
+                                let forward = code == KeyCode::KeyN;
+                                match self.tour.as_mut() {
+                                    Some(t) => {
+                                        let n = t.len();
+                                        let (i, p) = if forward { t.next() } else { t.back() };
+                                        let p = p.clone();
+                                        log::info!(
+                                            "TOUR {}/{n} ({}, {}): {}",
+                                            i + 1,
+                                            p.x,
+                                            p.z,
+                                            p.note
+                                        );
+                                        self.teleport(&p);
+                                    }
+                                    None => log::info!(
+                                        "TOUR none loaded: start with --tour <file> (docs/tours/)"
+                                    ),
+                                }
                             } else if code == KeyCode::KeyP {
                                 // Debug: everything needed to rebuild this
                                 // exact frame headlessly (the speck hunt).
@@ -2383,6 +2445,15 @@ impl ApplicationHandler for App {
     }
 }
 
+/// Where the camera hovers over a column: the spawn's height over the
+/// ground, or over the sea where that is higher.
+fn hover_height(generator: &Generator, x: i64, z: i64) -> f64 {
+    generator
+        .surface_height(x, z)
+        .max(vox_core::SEA_LEVEL_BLOCKS) as f64
+        + SPAWN_EYE_HEIGHT
+}
+
 fn main() {
     // Default to vox_app=info so telemetry always prints; RUST_LOG still
     // overrides (e.g. RUST_LOG=vox_app=debug or =error to quiet it).
@@ -2393,7 +2464,12 @@ fn main() {
     event_loop.set_control_flow(ControlFlow::Poll);
 
     // `cargo run -p vox-app -- --bench`: the fixed performance run (bench.rs).
-    let mut app = App::new(std::env::args().any(|a| a == "--bench"));
+    let args: Vec<String> = std::env::args().collect();
+    let launch = tour::Launch::from_args(&args).unwrap_or_else(|e| {
+        eprintln!("vox-app: {e}");
+        std::process::exit(2);
+    });
+    let mut app = App::new(args.iter().any(|a| a == "--bench"), launch);
     event_loop.run_app(&mut app).expect("event loop error");
 }
 

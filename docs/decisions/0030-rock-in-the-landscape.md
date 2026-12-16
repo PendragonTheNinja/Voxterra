@@ -1,6 +1,6 @@
 # ADR-0030: Rock in the landscape — erodibility, stripping and karst
 
-- **Status:** Proposed (2026-12-08, milestone 18). To be accepted with the
+- **Status:** **Accepted (2026-12-16)** by the owner. Proposed (2026-12-08, milestone 18). To be accepted with the
   milestone's retrospective, after the owner's walk.
 - **Context:** The land is shaped in three stages (ADR-0017, ADR-0019,
   ADR-0026): the elevation field, the landform layers before the drainage

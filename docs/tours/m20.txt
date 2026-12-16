@@ -1,0 +1,17 @@
+# M20: mineral systems. Default world, seed 0x7e22ac0de.
+# The readout's ore line names a deposit; O assays the block under the
+# crosshair, U pans the column underfoot.
+31881,1394      a porphyry under its gossan, its alteration rings round it (the gallery's section)
+38367,3062      greisen: pan downstream, follow the PAN line's "upstream" back to the veins
+39945,597       an orogenic gold swarm: gold in the pan, richer upstream, to the vein
+34967,4690      a copper bed's green stain
+34609,3528      clinker over a burnt coal seam in a valley side
+73133,106095    lead-zinc in an old cave, in dolostone
+47087,2746      a kimberlite's yellow ground
+37392,525       chromite in an ophiolite
+142158,4168     a VMS lens
+139368,53448    iron ore in banded iron
+33002,3130      bauxite
+114019,9204     native copper
+43286,1051      bog iron
+141831,70147    Stone-Age materials: clay under the banks, chert cobbles in the river, nodules in the limestone under it

@@ -1,6 +1,7 @@
 # ADR-0032: Mineral systems — ore as blocks in their host, deposits by process, placers down the network
 
-**Status:** Proposed (2026-12-09), for milestone 20.
+**Status:** **Accepted (2026-12-16)** by the owner. Proposed
+2026-12-09, for milestone 20.
 
 **Context.** `docs/geology.md` §13 is the design: ore is the result of a
 system (a source, a fluid, a trap), each deposit type forms only in its

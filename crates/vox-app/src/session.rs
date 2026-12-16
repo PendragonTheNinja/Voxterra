@@ -1404,6 +1404,36 @@ mod tests {
         }
     }
 
+    /// A teleport (`--goto`, the tour keys): the camera jumps across the
+    /// world's seam in one frame, with the old site's requests still in
+    /// flight and arriving after it has gone. The new site settles lit and
+    /// meshed, and nothing of the old one is left resident.
+    #[test]
+    fn a_teleport_across_the_seam_leaves_nothing_behind() {
+        let mut rig = Rig::new("teleport");
+        let start = land_camera();
+        rig.settle(start, Delivery::Prompt);
+        // Step off a chunk and leave at once: those requests are queued
+        // when the camera goes.
+        let step = ChunkPos::new(start.x + 2, start.y, start.z);
+        rig.tick(step);
+
+        // The same ground one lap west, unwrapped: the player's frame keeps
+        // counting past the seam (ADR-0012), so the far site is at negative
+        // x while the world's content repeats.
+        let lap = shape().size_x() / 32;
+        let far = ChunkPos::new(start.x - lap + 40, start.y, start.z - 25);
+        rig.settle(far, Delivery::Late(7));
+        rig.assert_consistent(far);
+        for p in rig.positions() {
+            assert!(
+                (p.x - far.x).abs() <= RADIUS + vox_core::UNLOAD_MARGIN_CHUNKS
+                    && (p.z - far.z).abs() <= RADIUS + vox_core::UNLOAD_MARGIN_CHUNKS,
+                "{p:?} is left over from before the jump to {far:?}"
+            );
+        }
+    }
+
     /// Soak: fly faster than the world loads, with chunks arriving promptly,
     /// and everything a settled world promises still holds at the end.
     #[test]

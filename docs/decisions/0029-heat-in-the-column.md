@@ -1,6 +1,6 @@
 # ADR-0029: Metamorphism, intrusions and volcanoes as edits to the column
 
-- **Status:** Proposed (2026-12-08, milestone 17). To be accepted with the
+- **Status:** **Accepted (2026-12-16)** by the owner. Proposed (2026-12-08, milestone 17). To be accepted with the
   milestone's retrospective, after the owner's walk.
 - **Context:** Milestone 16 gave every column a stack of units in age
   order, measured down from a structural datum (ADR-0028). Milestone 17

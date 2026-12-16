@@ -1,0 +1,7 @@
+# M16: tectonics and bedrock. Default world, seed 0x7e22ac0de.
+# The readout names the province and the rock under the soil, with its age.
+# cargo run -p vox-app -- --tour docs/tours/m16.txt   then N (next), B (back)
+43151,80,18383  mesas and a coal seam: look west at the beds in the walls
+60000,150000    a shield: old crystalline rock at the surface
+90000,157500    between the shield and the fold belt (the section's middle)
+120000,165000   a fold belt: tilted, folded beds

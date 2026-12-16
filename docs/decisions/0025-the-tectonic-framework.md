@@ -1,6 +1,6 @@
 # ADR-0025: The tectonic framework — terranes at walking scale, plates at world scale
 
-- **Status:** Proposed (2026-11-10). The *decision to have one* is the
+- **Status:** **Accepted (2026-12-16)** by the owner. Proposed (2026-11-10). The *decision to have one* is the
   owner's (2026-11-10, `docs/geology.md` §4, option C: "yes we do this");
   this is how. **Built** (milestone 16 tasks 1 and 2, 2026-11-11):
   the framework, `vox_worldgen::tectonics`, and since generator version

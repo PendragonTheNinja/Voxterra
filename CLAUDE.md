@@ -341,7 +341,9 @@ belongs in the milestone's retrospective.*
      ~10%) and M18 (~29% over M17's, budget ~15%); M19 and M20 stayed
      within theirs. The bench decides whether to win it back before
      moving on (the place to look is the column's strata).
-  3. Accept or amend ADRs 0025 and 0027–0032, and close M16–M20.
+  3. Close M16–M20 after the walk (ADRs 0025 and 0027–0032 were
+     accepted 2026-12-16). Each milestone's tour, `docs/tours/`, is
+     its walk's sites.
   4. Tag the releases still missing: `v0.15.0-m15` now, and
      `v0.16.0-m16` to `v0.20.0-m20` as each closes (`docs/releases.md`).
      M12 is never tagged: its work shipped with M13's release (owner,
@@ -390,9 +392,8 @@ belongs in the milestone's retrospective.*
   proposed and its gate is met: the passes hold the frame thread ~320 ms
   of every sprinting second, and the 1% low is 72–77 fps against a median
   near 800. It is worth building but not urgent, and *when* is the
-  owner's call. ADRs 0025, 0027 and 0028 are proposed, for M16's close, and 0029 for
-  M17's.
-  ADR-0023 is superseded by ADR-0026. Every other ADR is accepted.
+  owner's call. ADR-0023 is superseded by ADR-0026. Every other ADR is
+  accepted (0025 and 0027–0032 on 2026-12-16).
 - **Engineering backlog:** `docs/plans/engineering-backlog.md`, from the
   2026-11-09 code audit (`docs/notes/code-audit-2026-11.md`). Its
   packages are proposals until the owner picks them. Done: A1 (the world
@@ -407,7 +408,7 @@ belongs in the milestone's retrospective.*
   the tests **in the dev profile** (`cargo test`; debug assertions caught
   a seam bug six versions of release runs had missed). Expect vox-core
   311, vox-mesh 76, vox-worldgen 193,
-  vox-render 21 and vox-app 21 passing. The ignored
+  vox-render 21 and vox-app 27 passing. The ignored
   `every_biome_in_every_world` and `every_landform_in_every_world` run in
   release, about 28 minutes together; `reach_guarantee` about 2. Then start
   the first unchecked item.
@@ -418,7 +419,12 @@ belongs in the milestone's retrospective.*
   `specks_scratch::specks` test renders real frames (env vars take a
   `VIEW` line; `SPECK_FULLRES=1` adds full resolution). Worldgen tools
   (`world_map`, `geology_map`, `cross_section`, `tectonics_map`, the
-  surveys) are listed in each milestone spec.
+  surveys) are listed in each milestone spec. **Places to go** (from
+  2026-12-16): `--goto x,z` (or `x,y,z`, block y of the feet) starts the
+  game there, and `--tour docs/tours/m20.txt` loads a milestone's walk
+  sites, which **N** and **B** step through (each jump logs a `TOUR`
+  line and flies). A new milestone's spec gets a tour file beside its
+  "For the walk" list; a test reads every one.
 - **Performance numbers come from `cargo run -p vox-app -- --bench`** (from
   M11): a fixed script over land and ocean at 6 and 8 LOD levels that writes
   `bench/bench-<time>.md` and quits. Compare runs from it, not hand-timed

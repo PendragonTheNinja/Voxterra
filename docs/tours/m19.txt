@@ -1,0 +1,20 @@
+# M19: caves and groundwater. Default world, seed 0x7e22ac0de.
+# The readout names the cave and its level. Heights are block y.
+147827,35946      a doline's shaft down to the active level (y 13 to 2, level 0)
+147686,36077      another shaft beside it
+147629,36201      and another
+145439,36002      a shaft to level 1 (y 24 to 14)
+146835,37586      a shaft to level 1
+145217,9,35064    the active level's spring passages, inside
+145088,35264      where they come out at the river
+148573,13,38440   a dry upper level's chamber, 42 across, 14 blocks underground
+147902,31,35085   a sump: the active level under water
+147964,29,35160   the sump further on
+111523,8272       a lava tube on the coastal shield
+111000,277,8348   a skylight into the tube (floor at y 268)
+110892,8387       another skylight
+39505,82,15991    a rock shelter under a butte's cap (the gallery's section)
+40948,115,17259   a rock shelter on the ridges below
+33563,140         a contact spring, pool at y 20
+35618,126         a contact spring, pool at y 103
+36409,73          a contact spring, pool at y 267

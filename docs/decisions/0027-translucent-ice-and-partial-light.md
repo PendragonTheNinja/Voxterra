@@ -1,6 +1,6 @@
 # ADR-0027: Translucent ice — blocks that let some light through
 
-- **Status:** Proposed (2026-12-07, milestone 16 task 2c). Accepted after
+- **Status:** **Accepted (2026-12-16)** by the owner. Proposed (2026-12-07, milestone 16 task 2c). Accepted after
   the owner's look at it in game.
 - **Context:** The owner, flying version 22 (2026-11-15): "went
   underwater around ice and the LOD has no idea what to do", and "ice

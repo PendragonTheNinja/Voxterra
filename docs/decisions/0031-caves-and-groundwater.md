@@ -1,6 +1,6 @@
 # ADR-0031: Caves and groundwater — the water table, caves by process, and the first overhangs
 
-- **Status:** Proposed (2026-12-09, milestone 19). To be accepted with the
+- **Status:** **Accepted (2026-12-16)** by the owner. Proposed (2026-12-09, milestone 19). To be accepted with the
   milestone's retrospective, after the owner's walk.
 - **Context:** Below its surface the world is solid rock in beds
   (ADR-0028), heated and intruded (ADR-0029), shaped at the top by its
