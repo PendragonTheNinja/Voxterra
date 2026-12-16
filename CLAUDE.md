@@ -342,8 +342,10 @@ belongs in the milestone's retrospective.*
      within theirs. The bench decides whether to win it back before
      moving on (the place to look is the column's strata).
   3. Accept or amend ADRs 0025 and 0027–0032, and close M16–M20.
-  4. Tag the releases still missing: `v0.12.0-m12`, `v0.15.0-m15` to
-     `v0.20.0-m20` (`docs/releases.md`).
+  4. Tag the releases still missing: `v0.15.0-m15` now, and
+     `v0.16.0-m16` to `v0.20.0-m20` as each closes (`docs/releases.md`).
+     M12 is never tagged: its work shipped with M13's release (owner,
+     2026-11-01).
 
   Meanwhile, at the owner's word (2026-12-08: "all of the geology
   milestones"), milestone 18, *Rock Shapes the Land*
